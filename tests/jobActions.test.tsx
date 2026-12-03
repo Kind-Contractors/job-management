@@ -147,7 +147,7 @@ test('EDIT dialog: the existing job editor with its fields, Save and Cancel - no
   assert.match(html, /Job summary/);
   assert.match(html, /value="Window cleaning"/);
   assert.match(html, />Use ladder<\/textarea>/);
-  assert.match(html, /Default technician \(optional\)/);
+  assert.doesNotMatch(html, /technician/i, 'no job-level technician: technicians are chosen per visit');
   assert.match(html, />Save<\/button>/);
   assert.match(html, />Cancel<\/button>/);
   assert.doesNotMatch(html, /m-3\.5 border border-neutral-300 p-3/);

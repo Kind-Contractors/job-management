@@ -222,13 +222,12 @@ test('BOOK A VISIT: one click from the Visits tab; opens by itself when the job 
   assert.equal(count(drawer, /\{bookingBody\}/), 2);
 });
 
-test('DETAILS TAB: prices per visit / month / year, assigned technician, client, invoice address, division · frequency', () => {
+test('DETAILS TAB: prices per visit / month / year, client, invoice address, division · frequency', () => {
   const html = panel(tabbed(job([upcoming])), 'details');
   assert.match(html, /Per visit<\/div><div[^>]*>£10\.00</);
   assert.match(html, /Per month<\/div><div[^>]*>£43\.33</);
   assert.match(html, /Per year<\/div><div[^>]*>£520\.00</);
-  assert.match(html, /<select aria-label="Assigned technician"/);
-  assert.match(html, /<option value="t1" selected="">Mo<\/option>/);
+  assert.doesNotMatch(html, /Assigned technician|Assigned to/, 'no job-level technician: technicians are chosen per visit');
   assert.match(html, /Client<\/dt><dd[^>]*>Acme Ltd</);
   assert.match(html, /Invoice address<\/dt><dd[^>]*>2 Low Rd, Town</);
   assert.match(html, /Division · frequency<\/dt><dd[^>]*>General · Weekly</);

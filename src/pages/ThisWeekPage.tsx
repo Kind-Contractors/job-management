@@ -7,15 +7,17 @@ import {
   createVisit,
   listTechnicians,
   listVisitsForRange,
+  moveVisit,
   rescheduleVisit,
+  saveDayItemOrder,
   setTechnicianActive,
 } from '../repository/techniciansRepository';
 import { listJobRows } from '../repository/jobsRepository';
 import { listActivitiesForRange, moveActivity } from '../repository/activitiesRepository';
 import { setUserActive } from '../repository/usersRepository';
 import type { JobRow, ScheduleActivity, WeekVisit } from '../domain/types';
-import { isVisitParticipant, visitTechnicianNames } from '../lib/visitTechnicians';
-import { UNASSIGNED_ROW_ID } from '../lib/dayItems';
+import { isUnassignedVisit, isVisitParticipant, visitTechnicianNames } from '../lib/visitTechnicians';
+import { UNASSIGNED_ROW_ID, dayItemKey, isLiveDayItem, mergeDayItems, moveWithinCell, type DayItem } from '../lib/dayItems';
 import JobInspectorDrawer from '../components/jobs/JobInspectorDrawer';
 import MonthGrid, { type MonthGridDay } from '../components/calendar/MonthGrid';
 import ScheduleTechnicianGrid from '../components/calendar/ScheduleTechnicianGrid';
@@ -105,6 +107,15 @@ function workWeek(weekOffset: number): Date[] {
   });
 }
 
+/** A drop that changes nothing (back where it was) - said, so a drop never silently does nothing. */
+const NOTHING_CHANGED = 'Dropped where it already was - nothing changed.';
+/** The dragged item is no longer in what Schedule has loaded (removed or changed meanwhile). */
+const STALE_DROP = 'That item is no longer on the schedule as shown. Refresh and try again.';
+
+/** Shown while a search or Division filter is on: reordering within a day needs the whole day on screen. */
+const REORDER_BLOCKED_BY_FILTERS =
+  'Reordering within a day is off while a search or Division filter is on - clear the filters to reorder. Moving a visit to another day or technician still works.';
+
 export default function ThisWeekPage() {
   const [mode, setMode] = useState<'day' | 'week' | 'month'>('week');
   const [weekOffset, setWeekOffset] = useState(0);
@@ -149,6 +160,9 @@ export default function ThisWeekPage() {
   /** Division has one home — the left rail's control (NavRail.tsx). This page only ever reads the shared URL param, never renders its own toggle for it (tried and removed per feedback). */
   const division = searchParams.get('division') ?? 'Both';
   const q = (searchParams.get('q') ?? '').trim().toLowerCase();
+  // While a search or Division filter narrows the grid, a cell shows only part of a technician's day, so dragging up/down
+  // in it is turned off (moving to another day or technician still works) - see REORDER_BLOCKED_BY_FILTERS.
+  const filtersActive = q !== '' || division !== 'Both';
 
   const dateRangeLabel =
     mode === 'month'
@@ -290,7 +304,8 @@ export default function ThisWeekPage() {
   }, []);
 
   const bookMutation = useMutation({
-    mutationFn: ({ jobId, technicianId, date }: { jobId: string; technicianId: string; date: string }) =>
+    // technicianId null = booked unassigned (dropped on the "Unassigned" row); a technician is assigned later.
+    mutationFn: ({ jobId, technicianId, date }: { jobId: string; technicianId: string | null; date: string }) =>
       createVisit(jobId, technicianId, date),
     onSuccess: (_data, variables) => {
       setBookingError(null);
@@ -299,7 +314,8 @@ export default function ThisWeekPage() {
       queryClient.invalidateQueries({ queryKey: ['jobRows'] });
       queryClient.invalidateQueries({ queryKey: ['visits'] });
       const jobSummary = jobById.get(variables.jobId)?.jobSummary;
-      showBookedToast(jobSummary ? `Booked — ${jobSummary}` : 'Booked');
+      const unassigned = variables.technicianId == null ? ' (unassigned)' : '';
+      showBookedToast(jobSummary ? `Booked — ${jobSummary}${unassigned}` : `Booked${unassigned}`);
     },
     onError: (err) => setBookingError(err instanceof Error ? err.message : 'Failed to book visit.'),
   });
@@ -360,36 +376,86 @@ export default function ThisWeekPage() {
   const activeTechnicians = useMemo(() => technicians.filter((t) => t.isActive), [technicians]);
 
   /**
-   * Reassigns a visit to a different technician and, only if the day also
-   * changed, reschedules it too — in that order, sequentially, so a failed
-   * reassignment never leaves the date changed on its own (an outcome the
-   * manager never asked for by dropping on a different technician's row).
-   * Both steps reuse the exact same mutations (and the same ['jobRows']/
-   * ['visits'] invalidation) as every other booking action already uses;
-   * this is orchestration, not a new mutation. If the second step fails
-   * after the first already succeeded, the message says so explicitly
-   * rather than reporting a single generic failure — the reassignment is
-   * NOT rolled back (no combined DB transaction exists for this), so the
-   * visit is left in a real, valid state (new technician, old date) with a
-   * clear explanation of what did and didn't happen.
+   * A visit dropped on a different technician's row (or the "Unassigned" row) AND a different day: technician and
+   * date change in ONE database update (moveVisit), so the visit can never end up half-moved - new technician on
+   * the old day. If it is refused (a report exists, an inactive technician...), nothing changed and the message says
+   * so. The grid is refreshed whether it saved or not, so it always shows what the database actually holds.
    */
-  const handleReassignVisit = async (visitId: string, technicianId: string, newDateISO: string | null) => {
+  const moveVisitMutation = useMutation({
+    mutationFn: ({ visitId, technicianId, date }: { visitId: string; technicianId: string | null; date: string }) =>
+      moveVisit(visitId, technicianId, date),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['jobRows'] });
+      queryClient.invalidateQueries({ queryKey: ['visits'] });
+    },
+  });
+
+  /**
+   * Reassigns a visit to a different technician (or to nobody) - and, when the day changed too, moves it in the
+   * same single update (see moveVisitMutation above). A same-day drop is the plain technician change, as before.
+   */
+  const handleReassignVisit = async (visitId: string, technicianId: string | null, newDateISO: string | null) => {
     setBookingError(null);
     try {
-      await assignTechnicianMutation.mutateAsync({ visitId, technicianId });
+      if (newDateISO) await moveVisitMutation.mutateAsync({ visitId, technicianId, date: newDateISO });
+      else await assignTechnicianMutation.mutateAsync({ visitId, technicianId });
     } catch (err) {
-      setBookingError(err instanceof Error ? err.message : 'Failed to reassign technician.');
-      return;
-    }
-    if (newDateISO) {
-      try {
-        await rescheduleMutation.mutateAsync({ visitId, date: newDateISO });
-      } catch (err) {
-        setBookingError(
-          `Technician reassigned, but moving it to the new date failed: ${err instanceof Error ? err.message : 'unknown error'}.`,
-        );
+      if (newDateISO) {
+        setBookingError(`The visit was not moved - its technician and date are unchanged. ${err instanceof Error ? err.message : ''}`.trim());
+      } else {
+        setBookingError(err instanceof Error ? err.message : 'Failed to reassign technician.');
       }
     }
+  };
+
+  /**
+   * Saves a day's new running order after a chip was dragged up or down in its own cell - the same save the day
+   * drawer's up/down buttons use (the whole day in one call, all or nothing). Only sort_order changes: never a
+   * date, technician, time, report or invoice. Refreshed whether it saved or not, so the grid shows the real order.
+   */
+  const reorderMutation = useMutation({
+    mutationFn: ({ date, seen, items }: { date: string; seen: DayItem[]; items: DayItem[] }) => saveDayItemOrder(date, seen, items),
+    onSuccess: () => setBookingError(null),
+    onError: (err) => setBookingError(err instanceof Error ? err.message : 'Failed to save the order.'),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['visits'] });
+      queryClient.invalidateQueries({ queryKey: ['activities'] });
+    },
+  });
+
+  /**
+   * A chip dropped on another chip of its own cell. The day has ONE sequence shared by every technician, so only the
+   * dragged item is moved within it (moveWithinCell) - every other technician's sequence stays exactly as it was. A
+   * visit shared by several technicians has one place for all of them, so moving it here would silently reorder the
+   * others' days too: that is refused, with the day drawer (which shows everyone's order) offered instead.
+   */
+  const handleReorderInCell = (dateISO: string, cellItems: DayItem[], draggedKey: string, newIndex: number) => {
+    // The grid does not offer this while filtered; checked here too.
+    if (filtersActive) {
+      setBookingError(REORDER_BLOCKED_BY_FILTERS);
+      return;
+    }
+    setBookingError(null);
+    const dragged = cellItems.find((i) => dayItemKey(i) === draggedKey);
+    if (!dragged) return;
+    if (dragged.kind === 'visit') {
+      const people = (dragged.visit.technicianId ? 1 : 0) + (dragged.visit.additionalTechnicianIds ?? []).length;
+      if (people > 1) {
+        setBookingError(
+          `This visit is shared by ${people} technicians and has one place in the day for all of them, so moving it here would change their order too. Reorder it from the day drawer (click the day), where everyone's order is shown.`,
+        );
+        return;
+      }
+    }
+    // The day as Schedule shows it (every row, not narrowed by search or division) - what the day drawer saves too.
+    // saveDayItemOrder reads the whole day fresh and keeps anything Schedule does not show in its place.
+    const dayItems = mergeDayItems(
+      visits.filter((v) => v.scheduledDate === dateISO),
+      activities.filter((a) => a.scheduledDate === dateISO),
+    ).filter(isLiveDayItem);
+    const next = moveWithinCell(dayItems, cellItems.map(dayItemKey), draggedKey, newIndex);
+    if (next) reorderMutation.mutate({ date: dateISO, seen: dayItems, items: next });
+    else showBookedToast('Already in that place - the order is unchanged.');
   };
 
   const handleDropJob = (jobId: string, date: string) => {
@@ -423,7 +489,9 @@ export default function ThisWeekPage() {
       const job = jobById.get(v.jobId);
       if (division !== 'Both' && job?.division !== division) return false;
       if (!q) return true;
-      const haystack = `${job?.buildingName ?? ''} ${job?.jobSummary ?? ''} ${visitTechnicianNames(v, technicianById).join(' ')}`.toLowerCase();
+      const names = visitTechnicianNames(v, technicianById);
+      // "unassigned" finds visits with nobody on them, the same as it does for activities.
+      const haystack = `${job?.buildingName ?? ''} ${job?.jobSummary ?? ''} ${names.length > 0 ? names.join(' ') : 'unassigned'}`.toLowerCase();
       return haystack.includes(q);
     });
   }, [visits, q, division, jobById, technicianById]);
@@ -491,7 +559,10 @@ export default function ThisWeekPage() {
     const activityId = e.dataTransfer.getData('application/x-activity-id');
     if (activityId) {
       const activity = activities.find((a) => a.id === activityId);
-      if (!activity) return; // stale drag payload - nothing to act on
+      if (!activity) {
+        setBookingError(STALE_DROP);
+        return;
+      }
       const toUnassigned = technicianId === UNASSIGNED_ROW_ID;
       if (!toUnassigned && !technicianById.get(technicianId)?.isActive) {
         setBookingError(`${technicianById.get(technicianId)?.name ?? 'This technician'} is deactivated and can't be assigned new activities.`);
@@ -504,12 +575,41 @@ export default function ThisWeekPage() {
       if (Object.keys(change).length > 0) {
         setBookingError(null);
         moveActivityMutation.mutate({ activityId, change });
+      } else {
+        showBookedToast(NOTHING_CHANGED);
       }
       return;
     }
-    // Nothing but activities can be dropped on the "Unassigned" row (a job booking always needs a technician).
+    // The "Unassigned" row: a job dropped here is booked with no technician; a visit dropped here keeps its date
+    // change (if any) and loses its technician - unless that would remove more than one person or the visit has a report.
     if (technicianId === UNASSIGNED_ROW_ID) {
-      setBookingError('Only activities can be left unassigned - a job booking needs a technician.');
+      const droppedVisitId = e.dataTransfer.getData('application/x-visit-id');
+      if (droppedVisitId) {
+        const visit = visits.find((v) => v.id === droppedVisitId);
+        if (!visit) {
+          setBookingError(STALE_DROP);
+          return;
+        }
+        const dateChanged = visit.scheduledDate !== dateISO;
+        if (isUnassignedVisit(visit)) {
+          if (dateChanged) handleRescheduleVisit(droppedVisitId, dateISO);
+          else showBookedToast(NOTHING_CHANGED);
+          return;
+        }
+        if ((visit.additionalTechnicianIds ?? []).length > 0) {
+          setBookingError('This visit has more than one technician. Remove the extra technicians from the visit (in the job drawer) before leaving it unassigned.');
+          return;
+        }
+        const reportId = jobById.get(visit.jobId)?.visits.find((v) => v.id === droppedVisitId)?.reportId ?? null;
+        if (reportId) {
+          setBookingError('This visit already has a submitted report, so it keeps its technician.');
+          return;
+        }
+        void handleReassignVisit(droppedVisitId, null, dateChanged ? dateISO : null);
+        return;
+      }
+      const droppedJobId = e.dataTransfer.getData('text/plain');
+      if (droppedJobId) bookMutation.mutate({ jobId: droppedJobId, technicianId: null, date: dateISO });
       return;
     }
     // An already-booked chip carries its visit id under this dedicated mime
@@ -517,7 +617,10 @@ export default function ThisWeekPage() {
     const visitId = e.dataTransfer.getData('application/x-visit-id');
     if (visitId) {
       const visit = visits.find((v) => v.id === visitId);
-      if (!visit) return; // stale drag payload (e.g. visit removed mid-drag) — nothing to act on
+      if (!visit) {
+        setBookingError(STALE_DROP); // stale drag payload (e.g. visit removed mid-drag)
+        return;
+      }
       const dateChanged = visit.scheduledDate !== dateISO;
       // Dropping onto any technician already on the visit (primary OR additional) is only ever a date change.
       const technicianChanged = !isVisitParticipant(visit, technicianId);
@@ -527,6 +630,7 @@ export default function ThisWeekPage() {
         // before: only ever a date change, and only if the date actually
         // changed (dropping onto the exact same cell is a no-op).
         if (dateChanged) handleRescheduleVisit(visitId, dateISO);
+        else showBookedToast(NOTHING_CHANGED);
         return;
       }
 
@@ -733,6 +837,9 @@ export default function ThisWeekPage() {
                   onSelectVisit={openJob}
                   onSelectActivity={openActivity}
                   onDrop={handleDrop}
+                  onReorderInCell={handleReorderInCell}
+                  reorderBlockedMessage={filtersActive ? REORDER_BLOCKED_BY_FILTERS : null}
+                  allActivities={activities}
                   onToggleTechnicianActive={(id, isActive) => {
                     const technician = technicians.find((t) => t.id === id);
                     if (technician?.appUserId) {

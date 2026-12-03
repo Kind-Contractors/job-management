@@ -65,7 +65,8 @@ export default function MonthlyPlanRow({ entry, technicians, onOpenJob, onSetSch
   // never claimed makes an undecided date look decided, and one click on Book would make it real. Book is already
   // disabled while this is empty, so the manager has to choose.
   const [date, setDate] = useState(entry.suggestedDate ?? '');
-  const [technicianIds, setTechnicianIds] = useState<string[]>(job.defaultTechnicianId ? [job.defaultTechnicianId] : []);
+  // Starts with no technician: each visit's technician(s) are chosen as it is booked, never carried over from the job.
+  const [technicianIds, setTechnicianIds] = useState<string[]>([]);
   const [confirmingClash, setConfirmingClash] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

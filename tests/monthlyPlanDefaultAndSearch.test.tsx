@@ -249,7 +249,7 @@ test('SEARCH matches the same fields as All Live Jobs, case-insensitively and by
   assert.equal(matchesJobSearch(DUE, 'ab1 2cd'), true);
   assert.equal(matchesJobSearch(DUE, 'monthly'), true, 'frequency');
   assert.equal(matchesJobSearch(DUE, '10th'), true, 'schedule pattern');
-  assert.equal(matchesJobSearch(DUE, 'unassigned'), true, 'technician');
+  assert.equal(matchesJobSearch(DUE, 'unassigned'), false, 'the job-level technician is no longer searched (technicians are per visit)');
   assert.equal(matchesJobSearch(DUE, 'granite'), false);
   assert.equal(matchesJobSearch(DUE, ''), true);
   assert.equal(matchesJobSearch(DUE, '   '), true, 'whitespace is no query');

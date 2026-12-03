@@ -151,9 +151,11 @@ test('an activity only appears in ITS technician\'s row, never another\'s', () =
   assert.match(t1Row, /Tech one thing/);
 });
 
-test('unassigned activities get their own "Unassigned" row - and only while one exists', () => {
+test('unassigned activities are in the "Unassigned" row (always shown since Dec 2026 - it also holds unassigned visits)', () => {
   const none = renderToStaticMarkup(<ScheduleTechnicianGrid {...gridProps} technicians={technicians} activities={[sa('a1', 'Assigned')]} />);
   assert.doesNotMatch(none, /activities only/);
+  const unassignedRow = (html: string) => html.slice(html.indexOf('data-testid="unassigned-row"'));
+  assert.doesNotMatch(unassignedRow(none), /Assigned</, 'an assigned activity is not in it');
   const some = renderToStaticMarkup(<ScheduleTechnicianGrid {...gridProps} technicians={technicians} activities={[sa('a2', 'Nobody yet', { technicianId: null })]} />);
   assert.match(some, /Unassigned/);
   assert.match(some, /Nobody yet/);

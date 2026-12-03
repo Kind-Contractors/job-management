@@ -10,7 +10,8 @@ import type { Technician, WeekVisit } from '../domain/types';
 import { supabase } from '../lib/supabaseClient';
 import { logCurrentUserActivity } from './activityEventsRepository';
 import { normalizeTime, timeRangeForSave } from '../lib/timeRange';
-import { toDayOrderPayload, type DayItem } from '../lib/dayItems';
+import { isLiveDayItem, mergeDayItems, mergeVisibleOrder, toDayOrderPayload, type DayItem } from '../lib/dayItems';
+import { listLiveActivitiesForDate } from './activitiesRepository';
 
 export async function listTechnicians(): Promise<Technician[]> {
   const { data, error } = await supabase.from('technicians').select('id, name, is_active, notes, app_user_id');
@@ -49,18 +50,55 @@ export async function listVisitsForRange(startDate: string, endDate: string): Pr
     throw new Error(`Failed to load visits: ${error.message}`);
   }
 
-  return (data ?? []).map((row) => ({
+  return (data ?? []).map(mapWeekVisitRow);
+}
+
+/** The visit columns both reads below select. */
+interface WeekVisitRow {
+  id: string;
+  job_id: string;
+  technician_id: string | null;
+  visit_technicians: { technician_id: string }[] | null;
+  sort_order: number | string | null;
+  created_at: string;
+  scheduled_date: string;
+  status: WeekVisit['status'];
+  start_time: string | null;
+  end_time: string | null;
+}
+
+function mapWeekVisitRow(row: WeekVisitRow): WeekVisit {
+  return {
     id: row.id,
     jobId: row.job_id,
     technicianId: row.technician_id,
-    additionalTechnicianIds: (row.visit_technicians ?? []).map((vt: { technician_id: string }) => vt.technician_id),
+    additionalTechnicianIds: (row.visit_technicians ?? []).map((vt) => vt.technician_id),
     sortOrder: row.sort_order == null ? null : Number(row.sort_order),
     createdAt: row.created_at,
     scheduledDate: row.scheduled_date,
     status: row.status,
     startTime: normalizeTime(row.start_time),
     endTime: normalizeTime(row.end_time),
-  }));
+  };
+}
+
+/**
+ * Every visit that is part of one date's running order as the DATABASE counts it (set_day_order): every visit not
+ * cancelled, whatever its job's status. Unlike listVisitsForRange (Schedule's view), visits of jobs that are no longer
+ * active are included - Schedule does not show them, but they still hold a place in the day (and technicians see them).
+ */
+async function listDayOrderVisits(dateISO: string): Promise<WeekVisit[]> {
+  const { data, error } = await supabase
+    .from('visits')
+    .select('id, job_id, technician_id, scheduled_date, status, sort_order, created_at, start_time, end_time, visit_technicians ( technician_id )')
+    .eq('scheduled_date', dateISO)
+    .neq('status', 'cancelled');
+
+  if (error) {
+    throw new Error(`Failed to load the day's visits: ${error.message}`);
+  }
+
+  return (data ?? []).map(mapWeekVisitRow);
 }
 
 /** Creates a technician. Technicians are deactivated, never deleted — see setTechnicianActive. */
@@ -178,19 +216,22 @@ export async function rescheduleVisit(visitId: string, scheduledDate: string): P
     throw new Error(`Failed to reschedule visit: ${error.message}`);
   }
 
-  if (before && before.scheduled_date !== scheduledDate) {
-    const fmt = (d: string) => new Date(d).toLocaleDateString('en-GB');
-    const detail = before.scheduled_date ? `${fmt(before.scheduled_date)} → ${fmt(scheduledDate)}` : `Set to ${fmt(scheduledDate)}`;
-    await logCurrentUserActivity('visit', visitId, 'visit_rescheduled', detail);
-  }
+  if (before) await logVisitDateChange(visitId, before.scheduled_date, scheduledDate);
+}
+
+/** The visit's history entry for a date change (nothing when the date did not change). */
+async function logVisitDateChange(visitId: string, beforeDate: string | null, scheduledDate: string): Promise<void> {
+  if (beforeDate === scheduledDate) return;
+  const fmt = (d: string) => new Date(d).toLocaleDateString('en-GB');
+  const detail = beforeDate ? `${fmt(beforeDate)} → ${fmt(scheduledDate)}` : `Set to ${fmt(scheduledDate)}`;
+  await logCurrentUserActivity('visit', visitId, 'visit_rescheduled', detail);
 }
 
 /**
  * Assigns (or clears, if technicianId is null) an EXISTING visit's own
- * technician — a plain update by id, touching only technician_id. Distinct
- * from jobsRepository.ts's assignJobTechnician(), which sets the job's
- * default/prefill for FUTURE bookings only: this is the one function that
- * changes who is actually doing an already-booked visit, and never writes
+ * technician — a plain update by id, touching only technician_id. This is
+ * the one function that changes who is actually doing an already-booked
+ * visit; it never touches any other visit and never writes
  * jobs.default_technician_id. technicianId stays nullable so a visit can
  * always be set back to Unassigned if plans change (Luke: flexible,
  * changeable person assignment — reference/Luke_manager_app_version_1.txt).
@@ -204,7 +245,33 @@ export async function assignVisitTechnician(visitId: string, technicianId: strin
     throw new Error(`Failed to assign technician: ${error.message}`);
   }
 
-  const beforeId = before?.technician_id ?? null;
+  await logVisitTechnicianChange(visitId, before?.technician_id ?? null, technicianId);
+}
+
+/**
+ * Moves an EXISTING visit to another technician (or to nobody) AND another day in ONE update, so the move is
+ * all-or-nothing: a single UPDATE is one statement in one transaction, and every check on it - the
+ * after-report and inactive-technician guards, and the reset of the day order on a date change - is a row
+ * trigger inside that same statement. If any of them refuses, neither the technician nor the date changes.
+ * (Doing assignVisitTechnician() then rescheduleVisit() could leave the visit with the new technician on the
+ * old day.) Touches only technician_id and scheduled_date, and writes the same two history entries they do.
+ */
+export async function moveVisit(visitId: string, technicianId: string | null, scheduledDate: string): Promise<void> {
+  const { data: before } = await supabase.from('visits').select('technician_id, scheduled_date').eq('id', visitId).maybeSingle();
+
+  const { error } = await supabase.from('visits').update({ technician_id: technicianId, scheduled_date: scheduledDate }).eq('id', visitId);
+
+  if (error) {
+    throw new Error(`Failed to move visit: ${error.message}`);
+  }
+
+  if (!before) return;
+  await logVisitTechnicianChange(visitId, before.technician_id ?? null, technicianId);
+  await logVisitDateChange(visitId, before.scheduled_date, scheduledDate);
+}
+
+/** The visit's history entry for a technician change (nothing when it did not change). */
+async function logVisitTechnicianChange(visitId: string, beforeId: string | null, technicianId: string | null): Promise<void> {
   if (beforeId === technicianId) return;
 
   const idsToResolve = [beforeId, technicianId].filter((id): id is string => !!id);
@@ -289,16 +356,20 @@ export async function setDayOrder(dateISO: string, items: DayItem[]): Promise<vo
 }
 
 /**
- * Saves a day's running order from the items shown. A day with NO activities is saved with the original
- * set_visit_order call, exactly as before activities existed; a day that has any activity uses set_day_order
- * (which orders jobs and activities together). `items` must be the day's live items, in the new order.
+ * Saves a day's running order after a change made on screen (up/down, "Order by time", or a drag in the grid).
+ *
+ * `seen`: the items that were on screen, in the order shown. `ordered`: the same items in their new order. Schedule does
+ * not show everything on a day (visits of jobs that are no longer active), so the whole day is read fresh first and the
+ * new order is applied to the on-screen items only: every other item keeps its exact place (mergeVisibleOrder). The
+ * result - every live item of the day - is saved with set_day_order, always: one call, all or nothing, under the
+ * database's per-day lock, refused if the set of items changed. If the on-screen items were reordered or removed by
+ * someone else since the screen loaded, nothing is saved and DAY_CHANGED_MESSAGE is thrown, so the screen refreshes.
+ * Only sort_order is written - never a date, technician, time, report or invoice.
  */
-export async function saveDayItemOrder(dateISO: string, items: DayItem[]): Promise<void> {
-  if (items.some((i) => i.kind === 'activity')) {
-    await setDayOrder(dateISO, items);
-    return;
-  }
-  await setVisitOrder(items.map((i) => i.id));
+export async function saveDayItemOrder(dateISO: string, seen: DayItem[], ordered: DayItem[]): Promise<void> {
+  const [visits, activities] = await Promise.all([listDayOrderVisits(dateISO), listLiveActivitiesForDate(dateISO)]);
+  const fullDay = mergeDayItems(visits, activities).filter(isLiveDayItem);
+  await setDayOrder(dateISO, mergeVisibleOrder(fullDay, seen, ordered));
 }
 
 /**

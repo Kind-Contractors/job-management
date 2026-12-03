@@ -19,12 +19,14 @@ interface Logged { method: string; path: string; search: string; body: any }
 const server = {
   log: [] as Logged[],
   activityRows: [] as any[],
+  visitRows: [] as any[],
   rpc: {} as Record<string, (body: any) => { status: number; body?: unknown }>,
   failNext: null as null | { match: RegExp; status: number; body: unknown },
 };
 function reset() {
   server.log = [];
   server.activityRows = [];
+  server.visitRows = [];
   server.rpc = {};
   server.failNext = null;
 }
@@ -46,6 +48,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
   const wantsObject = (headers.get('accept') ?? '').includes('vnd.pgrst.object');
 
   if (path === '/rest/v1/activities' && method === 'GET') return json(200, server.activityRows);
+  if (path === '/rest/v1/visits' && method === 'GET') return json(200, server.visitRows);
   if (path === '/rest/v1/activities' && method === 'POST') {
     const row = { id: 'act-new', sort_order: null, created_at: '2026-10-06T08:00:00Z', done_at: null, cancelled_at: null, ...body };
     return json(201, wantsObject ? row : [row]);
@@ -181,14 +184,22 @@ test('the whole day (jobs and activities) is saved in one set_day_order call: da
   assert.deepEqual(rpc.body, { p_date: '2026-10-06', p_items: [{ kind: 'activity', id: 'a1' }, { kind: 'visit', id: 'v1' }] });
 });
 
-test('a day with an activity is saved with set_day_order; a jobs-only day still uses the ORIGINAL set_visit_order', async () => {
+test('a day with an activity AND a jobs-only day are both saved with set_day_order (Dec 2026: set_visit_order is no longer used)', async () => {
   server.rpc.set_day_order = () => ok();
   server.rpc.set_visit_order = () => ok();
-  await saveDayItemOrder('2026-10-06', mergeDayItems([wv('v1'), wv('v2')], [sa('a1')]));
-  await saveDayItemOrder('2026-10-06', mergeDayItems([wv('v2', { sortOrder: 1 }), wv('v1', { sortOrder: 2 })], []));
-  assert.equal(calls(/rpc\/set_day_order$/).length, 1);
-  const [visitOnly] = calls(/rpc\/set_visit_order$/);
-  assert.deepEqual(visitOnly.body, { p_visit_ids: ['v2', 'v1'] }, 'existing manual visit ordering is unchanged');
+  const row = (id: string, sort: number | null) => ({ id, job_id: `j-${id}`, technician_id: 'mo', visit_technicians: [], sort_order: sort, created_at: '2026-10-06T08:00:00Z', scheduled_date: '2026-10-06', status: 'booked', start_time: null, end_time: null });
+  server.visitRows = [row('v1', null), row('v2', null)];
+  server.activityRows = [{ id: 'a1', description: 'a1', scheduled_date: '2026-10-06', technician_id: 'mo', location: null, notes: null, start_time: null, end_time: null, sort_order: null, created_at: '2026-10-06T08:00:00Z', done_at: null, cancelled_at: null }];
+  const withActivity = mergeDayItems([wv('v1'), wv('v2')], [sa('a1')]);
+  await saveDayItemOrder('2026-10-06', withActivity, [withActivity[2], withActivity[0], withActivity[1]]);
+  server.visitRows = [row('v1', 1), row('v2', 2)];
+  server.activityRows = [];
+  const jobsOnly = mergeDayItems([wv('v1', { sortOrder: 1 }), wv('v2', { sortOrder: 2 })], []);
+  await saveDayItemOrder('2026-10-06', jobsOnly, [jobsOnly[1], jobsOnly[0]]);
+  const saves = calls(/rpc\/set_day_order$/);
+  assert.equal(saves.length, 2);
+  assert.deepEqual(saves[1].body, { p_date: '2026-10-06', p_items: [{ kind: 'visit', id: 'v2' }, { kind: 'visit', id: 'v1' }] });
+  assert.equal(calls(/rpc\/set_visit_order$/).length, 0);
 });
 
 test('a stale day (something was added meanwhile) is refused with the database message, so the screen can refresh', async () => {

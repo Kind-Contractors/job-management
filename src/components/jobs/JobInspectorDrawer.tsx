@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { JobRow, JobVisitSummary } from '../../domain/types';
 import { listTechnicians, createVisit } from '../../repository/techniciansRepository';
-import { assignJobTechnician } from '../../repository/jobsRepository';
 import { useAuth } from '../../auth/AuthProvider';
 import VisitRow from './VisitRow';
 import ScheduleVisitCard from './ScheduleVisitCard';
@@ -101,8 +100,9 @@ export default function JobInspectorDrawer({
   // An EMPTY preset is deliberate and distinct from an absent one: it means "this month's date is genuinely not
   // set, choose one". Only an absent preset falls back to today. (`'' ?? x` is `''`, so the empty string survives.)
   const [visitDate, setVisitDate] = useState(presetVisitDate ?? todayISO());
-  // Selected technician ids in selection order; the job's default technician (if any) is the initial selection and, being first, the visit's primary.
-  const [visitTechnicianIds, setVisitTechnicianIds] = useState<string[]>(job.defaultTechnicianId ? [job.defaultTechnicianId] : []);
+  // Selected technician ids in selection order (the first is the visit's primary). Starts empty: each visit gets its own technician(s),
+  // chosen when it is booked - the job's old default technician (jobs.default_technician_id) no longer pre-fills it.
+  const [visitTechnicianIds, setVisitTechnicianIds] = useState<string[]>([]);
   const [bookingMessage, setBookingMessage] = useState<string | null>(null);
   const [showAllPast, setShowAllPast] = useState(false);
   // The visit whose office report dialog is open, and the message once it has finished (Schedule only).
@@ -133,11 +133,6 @@ export default function JobInspectorDrawer({
   const { data: technicians = [] } = useQuery({ queryKey: ['technicians'], queryFn: listTechnicians });
   const activeTechnicians = technicians.filter((t) => t.isActive);
 
-  const assignTechnicianMutation = useMutation({
-    mutationFn: (technicianId: string | null) => assignJobTechnician(job.id, technicianId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['jobRows'] }),
-  });
-
   const bookVisitMutation = useMutation({
     mutationFn: () => {
       const { primaryId, additionalIds } = splitPrimary(activeSelection(visitTechnicianIds, technicians));
@@ -155,7 +150,7 @@ export default function JobInspectorDrawer({
       // chosen, so an accidental second click can't silently resubmit the
       // same booking again.
       setVisitDate('');
-      setVisitTechnicianIds(job.defaultTechnicianId ? [job.defaultTechnicianId] : []);
+      setVisitTechnicianIds([]);
     },
     onError: (err) => setBookingMessage(err instanceof Error ? err.message : 'Failed to book visit.'),
   });
@@ -439,23 +434,6 @@ export default function JobInspectorDrawer({
         </div>
 
         <dl className="mt-4 grid grid-cols-[auto_1fr] text-[13px]">
-          <dt className="border-b border-divider py-2.5 text-neutral-600">Assigned to</dt>
-          <dd className="border-b border-divider py-1.5 text-right">
-            <select
-              aria-label="Assigned technician"
-              value={job.defaultTechnicianId ?? ''}
-              onChange={(e) => assignTechnicianMutation.mutate(e.target.value || null)}
-              disabled={assignTechnicianMutation.isPending}
-              className="cursor-pointer rounded-md border border-neutral-300 bg-white px-2 py-1 text-[13px] text-ink outline-none focus:border-teal disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <option value="">Unassigned</option>
-              {activeTechnicians.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </dd>
           <dt className="border-b border-divider py-2.5 text-neutral-600">Client</dt>
           <dd className="border-b border-divider py-2.5 pl-4 text-right font-medium text-ink">{job.clientName}</dd>
           <dt className="border-b border-divider py-2.5 text-neutral-600">Invoice address</dt>
@@ -575,22 +553,6 @@ export default function JobInspectorDrawer({
       )}
 
       <div className="px-4 pt-3.5">
-        <div className="flex justify-between gap-3 border-b border-divider py-1.5 text-[12.5px]">
-          <span className="text-neutral-600">Assigned</span>
-          <select
-            value={job.defaultTechnicianId ?? ''}
-            onChange={(e) => assignTechnicianMutation.mutate(e.target.value || null)}
-            disabled={assignTechnicianMutation.isPending}
-            className="cursor-pointer border-0 bg-transparent text-right text-[12.5px] text-ink outline-none"
-          >
-            <option value="">Unassigned</option>
-            {activeTechnicians.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        </div>
         {facts.map(([k, v]) => (
           <div key={k} className="flex justify-between gap-3 border-b border-divider py-1.5 text-[12.5px]">
             <span className="text-neutral-600">{k}</span>

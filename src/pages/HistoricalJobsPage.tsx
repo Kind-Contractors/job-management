@@ -170,7 +170,7 @@ export default function HistoricalJobsPage() {
       if (division !== 'Both' && job.division !== division) return false;
       if (status && job.lifecycleStatus !== status) return false;
       if (!q) return true;
-      const haystack = `${job.buildingName} ${job.jobSummary} ${job.clientName} ${job.postcode} ${job.frequency} ${job.technician} ${job.schedulePattern} ${job.id}`.toLowerCase();
+      const haystack = `${job.buildingName} ${job.jobSummary} ${job.clientName} ${job.postcode} ${job.frequency} ${job.schedulePattern} ${job.id}`.toLowerCase();
       return haystack.includes(q);
     });
   }, [allRows, division, status, q]);
