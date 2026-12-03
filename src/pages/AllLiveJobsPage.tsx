@@ -46,7 +46,7 @@ function buildJobsCsv(rows: JobRow[], groupBy: GroupBy): string {
   const orderedJobs = buildGridBlocks(rows, groupBy)
     .filter((b): b is Extract<GridBlock, { kind: 'row' }> => b.kind === 'row')
     .map((b) => b.job);
-  const header = ['Job ID', 'Building', 'Postcode', 'Client', 'Job', 'Frequency', 'Price per visit', 'Per month', 'Per year', 'Next due', 'Status', 'Technician'];
+  const header = ['Job ID', 'Building', 'Postcode', 'Client', 'Job', 'Frequency', 'Price per visit', 'Per month', 'Per year', 'Next due', 'Status'];
   const lines = orderedJobs.map((job) =>
     [
       job.id,
@@ -60,7 +60,6 @@ function buildJobsCsv(rows: JobRow[], groupBy: GroupBy): string {
       job.yearlyValue == null ? '' : job.yearlyValue.toFixed(2),
       job.nextDueLabel,
       getStatusPresentation(job.status).label,
-      job.technician,
     ]
       .map((v) => csvCell(String(v)))
       .join(','),
@@ -129,7 +128,7 @@ export default function AllLiveJobsPage() {
         if (!matchesStatus) return false;
       }
       if (!q) return true;
-      const haystack = `${job.buildingName} ${job.jobSummary} ${job.clientName} ${job.postcode} ${job.frequency} ${job.technician} ${job.schedulePattern} ${job.id}`.toLowerCase();
+      const haystack = `${job.buildingName} ${job.jobSummary} ${job.clientName} ${job.postcode} ${job.frequency} ${job.schedulePattern} ${job.id}`.toLowerCase();
       return haystack.includes(q);
     });
   }, [allRows, division, status, q]);

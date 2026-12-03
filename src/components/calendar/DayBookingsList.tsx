@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { JobRow, ScheduleActivity, Technician, WeekVisit } from '../../domain/types';
 import { saveDayItemOrder, setVisitTimeRange } from '../../repository/techniciansRepository';
 import { visitTechnicianNames } from '../../lib/visitTechnicians';
-import { isLiveDayItem, mergeDayItems, type DayItem } from '../../lib/dayItems';
+import { dayItemStartTime, isLiveDayItem, mergeDayItems, orderByTime, sameDayOrder, type DayItem } from '../../lib/dayItems';
 import { formatTimeRange, normalizeTime, timeRangeError } from '../../lib/timeRange';
 import TimeRangeFields from './TimeRangeFields';
 
@@ -34,7 +34,9 @@ const ACTIVITY_CANCELLED_STYLE = 'border-dashed border-neutral-300 bg-neutral-10
  * one sequence for the whole day: each technician's own list is just their items taken from it in that
  * order, and a shared job has a single position that everyone assigned to it sees. Moving an item swaps it
  * with its neighbour and saves the whole day's order in one call. Order, not time: an optional time is
- * shown beside the item but never moves it.
+ * shown beside the item but never moves it on its own - "Order by time" is the one, explicit, confirmed action that
+ * rewrites the order from the times (timed items first, earliest first; untimed ones after, in their current order).
+ * It changes only the order, never a time, date, technician, report or invoice.
  *
  * A day with no activities is saved with the original set_visit_order call, exactly as before; a day
  * with activities uses set_day_order.
@@ -54,6 +56,8 @@ export default function DayBookingsList({
   const [error, setError] = useState<string | null>(null);
   const [editingTimeVisitId, setEditingTimeVisitId] = useState<string | null>(null);
   const [timeDraft, setTimeDraft] = useState<{ start: string; end: string }>({ start: '', end: '' });
+  // "Order by time" asks first: it rearranges the whole day's sequence, for every technician.
+  const [confirmingTimeOrder, setConfirmingTimeOrder] = useState(false);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['visits'] });
@@ -66,7 +70,8 @@ export default function DayBookingsList({
   const day = dateISO ?? dayVisits[0]?.scheduledDate ?? dayActivities[0]?.scheduledDate ?? '';
 
   const moveMutation = useMutation({
-    mutationFn: (ordered: DayItem[]) => saveDayItemOrder(day, ordered),
+    // `seen` is the list as shown; the save keeps every item NOT on it (visits of jobs no longer active) in its place.
+    mutationFn: ({ seen, ordered }: { seen: DayItem[]; ordered: DayItem[] }) => saveDayItemOrder(day, seen, ordered),
     onSuccess: () => {
       setError(null);
       refresh();
@@ -88,10 +93,14 @@ export default function DayBookingsList({
     onError: (err) => setError(err instanceof Error ? err.message : 'Failed to save the time.'),
   });
 
+  const timedCount = live.filter((i) => dayItemStartTime(i) != null).length;
+  const byTime = orderByTime(live);
+  const alreadyByTime = sameDayOrder(byTime, live);
+
   const move = (index: number, delta: -1 | 1) => {
     const next = [...live];
     [next[index], next[index + delta]] = [next[index + delta], next[index]];
-    moveMutation.mutate(next);
+    moveMutation.mutate({ seen: live, ordered: next });
   };
 
   const arrowClass =
@@ -110,7 +119,7 @@ export default function DayBookingsList({
     const timeLabel = formatTimeRange(v.startTime ?? null, v.endTime ?? null);
     const editingTime = editingTimeVisitId === v.id;
     return (
-      <li key={`v-${v.id}`} className={`flex flex-col gap-1.5 border px-2 py-1.5 ${visitStatusStyle[v.status]}`}>
+      <li key={`v-${v.id}`} data-item-key={`visit:${v.id}`} className={`flex flex-col gap-1.5 border px-2 py-1.5 ${visitStatusStyle[v.status]}`}>
         <div className="flex items-center gap-2">
           <span className="flex h-5 w-5 flex-none items-center justify-center bg-teal text-[11px] font-bold text-white tabular-nums">
             {index == null ? '–' : index + 1}
@@ -220,7 +229,7 @@ export default function DayBookingsList({
     const timeLabel = formatTimeRange(a.startTime ?? null, a.endTime ?? null);
     const style = isCancelled ? ACTIVITY_CANCELLED_STYLE : isDone ? ACTIVITY_DONE_STYLE : ACTIVITY_STYLE;
     return (
-      <li key={`a-${a.id}`} className={`flex items-center gap-2 border px-2 py-1.5 ${style}`}>
+      <li key={`a-${a.id}`} data-item-key={`activity:${a.id}`} className={`flex items-center gap-2 border px-2 py-1.5 ${style}`}>
         <span className="flex h-5 w-5 flex-none items-center justify-center bg-neutral-600 text-[11px] font-bold text-white tabular-nums">
           {index == null ? '–' : index + 1}
         </span>
@@ -281,6 +290,56 @@ export default function DayBookingsList({
 
   return (
     <>
+      {timedCount > 0 && (
+        <div className="mb-2 flex flex-col gap-1.5" data-testid="order-by-time">
+          {!confirmingTimeOrder ? (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setConfirmingTimeOrder(true);
+                }}
+                disabled={alreadyByTime || moveMutation.isPending}
+                title={alreadyByTime ? 'The order already follows the times' : 'Rearrange the day so timed items come first, earliest first'}
+                className="cursor-pointer border border-teal px-2 py-1 text-[11px] font-semibold text-teal-700 hover:bg-teal-100 disabled:cursor-not-allowed disabled:border-neutral-300 disabled:text-neutral-400 disabled:hover:bg-transparent"
+              >
+                Order by time
+              </button>
+              <span className="text-[11px] text-neutral-500">
+                {alreadyByTime ? 'Already in time order.' : `${timedCount} of ${live.length} item${live.length === 1 ? '' : 's'} have a time.`}
+              </span>
+            </div>
+          ) : (
+            <div role="alertdialog" aria-label="Order by time" className="border border-teal bg-teal-100/50 p-2 text-[11.5px] text-ink">
+              <div>
+                This rearranges the whole day's order, for every technician: items with a time go first, earliest first; items
+                without a time follow in their current order. Items Schedule does not show (from jobs that have ended or are on
+                hold) keep their place. No times, dates or technicians are changed.
+              </div>
+              <div className="mt-1.5 flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmingTimeOrder(false);
+                    moveMutation.mutate({ seen: live, ordered: byTime });
+                  }}
+                  className="cursor-pointer bg-teal px-2.5 py-1 text-[11px] font-semibold text-white"
+                >
+                  Rearrange by time
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingTimeOrder(false)}
+                  className="cursor-pointer border border-neutral-300 bg-white px-2.5 py-1 text-[11px] text-neutral-600"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
       <ol className="flex flex-col gap-1.5">
         {live.map((item, i) => renderItem(item, i))}
         {cancelled.map((item) => renderItem(item, null))}

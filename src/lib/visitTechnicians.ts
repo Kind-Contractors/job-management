@@ -1,4 +1,5 @@
 import type { Technician, WeekVisit } from '../domain/types';
+import { compareCodePoints, compareTimestamps } from './dayItems';
 
 /** Every technician on a visit — the primary first, then additional ones in assignment order. Unknown ids are skipped. */
 export function visitTechnicianNames(visit: WeekVisit, technicianById: Map<string, Technician>): string[] {
@@ -17,6 +18,11 @@ export function visitTechnicianLabel(visit: WeekVisit, technicianById: Map<strin
   return names.length === 1 ? names[0] : `${names[0]} +${names.length - 1}`;
 }
 
+/** True when nobody is on the visit yet - no primary and no additional technicians. Shown in Schedule's "Unassigned" row. */
+export function isUnassignedVisit(visit: WeekVisit): boolean {
+  return visit.technicianId == null && (visit.additionalTechnicianIds ?? []).length === 0;
+}
+
 /** True when this technician is the primary or one of the additional technicians on the visit. */
 export function isVisitParticipant(visit: WeekVisit, technicianId: string): boolean {
   return visit.technicianId === technicianId || (visit.additionalTechnicianIds ?? []).includes(technicianId);
@@ -32,5 +38,5 @@ export function compareVisitsInDay(a: WeekVisit, b: WeekVisit): number {
   if (a.sortOrder != null && b.sortOrder == null) return -1;
   if (a.sortOrder == null && b.sortOrder != null) return 1;
   // `?? ''`: a stale cached visit may predate createdAt.
-  return (a.createdAt ?? '').localeCompare(b.createdAt ?? '') || a.id.localeCompare(b.id);
+  return compareTimestamps(a.createdAt ?? '', b.createdAt ?? '') || compareCodePoints(a.id, b.id);
 }

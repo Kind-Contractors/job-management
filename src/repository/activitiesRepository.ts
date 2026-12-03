@@ -60,6 +60,17 @@ export async function listActivitiesForRange(startDate: string, endDate: string)
   return ((data ?? []) as ActivityRow[]).map(mapActivityRow);
 }
 
+/** Every live (not cancelled) activity on one date - for saving that day's order (see saveDayItemOrder). */
+export async function listLiveActivitiesForDate(dateISO: string): Promise<ScheduleActivity[]> {
+  const { data, error } = await supabase.from('activities').select(ACTIVITY_COLUMNS).eq('scheduled_date', dateISO).is('cancelled_at', null);
+
+  if (error) {
+    throw new Error(`Failed to load the day's activities: ${error.message}`);
+  }
+
+  return ((data ?? []) as ActivityRow[]).map(mapActivityRow);
+}
+
 /** The editable parts of an activity. Empty strings are stored as null; an end time without a start time is never stored. */
 export interface ActivityInput {
   description: string;

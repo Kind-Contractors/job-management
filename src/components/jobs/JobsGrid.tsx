@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { AgGridReact } from 'ag-grid-react';
 import type { ColDef, GetRowIdParams, GridApi, RowClassParams, TabToNextCellParams } from 'ag-grid-community';
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import type { Division, FrequencyType, JobRow, Technician } from '../../domain/types';
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import type { Division, FrequencyType, JobRow } from '../../domain/types';
 import type { GridBlock, GroupBy } from '../../lib/grouping';
 import { buildGridBlocks, collapseBlocks } from '../../lib/grouping';
 import { dueColorClass, getStatusPresentation } from '../../lib/statusPresentation';
 import { resolveDisplayContact } from '../../lib/contactDisplay';
 import { managerGridTheme } from '../../lib/gridTheme';
 import { computeDerivedPricing, FREQUENCY_TYPE_LABEL } from '../../repository/mapJobRow';
-import { assignJobTechnician, patchJob, type JobPatchInput } from '../../repository/jobsRepository';
-import { listTechnicians } from '../../repository/techniciansRepository';
+import { patchJob, type JobPatchInput } from '../../repository/jobsRepository';
 import { parseJobSummary, parsePricePerVisit } from './JobEditor';
 import SelectCellEditor from './SelectCellEditor';
 import GridBandRow, { type GridBandContext } from './GridBandRow';
@@ -55,14 +54,6 @@ function patchJobRowInCache(queryClient: QueryClient, updated: JobRow): void {
   queryClient.setQueryData<JobRow[]>(['jobRows'], (old) => old?.map((j) => (j.id === updated.id ? updated : j)) ?? old);
 }
 
-/** Mirrors mapJobRow.ts's own default-technician display string exactly, computed here from the same technicians list already fetched for the cell editor's options. */
-function technicianLabel(id: string | null | undefined, technicianById: Map<string, Technician>): string {
-  if (!id) return 'Unassigned';
-  const t = technicianById.get(id);
-  if (!t) return 'Unassigned';
-  return t.isActive ? t.name : `${t.name} (inactive)`;
-}
-
 /**
  * Marks a cell as an inline-editable input with a thin inset border, reusing
  * the exact `ring-1 ring-inset` idiom already used for a "selected" day cell
@@ -85,7 +76,6 @@ export const COLUMN_IDS = [
   'perYear',
   'nextDue',
   'status',
-  'technician',
   'contact',
 ] as const;
 export type JobsGridColumnId = (typeof COLUMN_IDS)[number];
@@ -101,20 +91,16 @@ export const COLUMN_LABELS: Record<JobsGridColumnId, string> = {
   perYear: 'Per year',
   nextDue: 'Next due',
   status: 'Status',
-  technician: 'Default technician',
   contact: 'Contact',
 };
 
 function buildColumnDefs(
   hiddenColumns: ReadonlySet<JobsGridColumnId>,
-  technicians: Technician[],
   queryClient: QueryClient,
   onOpenContact: (job: JobRow) => void,
   onJobAction: ((jobId: string, action: JobAction) => void) | undefined,
 ): ColDef<GridBlock>[] {
   const hide = (id: JobsGridColumnId) => hiddenColumns.has(id);
-  const technicianById = new Map(technicians.map((t) => [t.id, t]));
-  const activeTechnicianOptions = technicians.filter((t) => t.isActive).map((t) => ({ value: t.id, label: t.name }));
 
   return [
     {
@@ -316,54 +302,6 @@ function buildColumnDefs(
       },
     },
     {
-      colId: 'technician',
-      headerName: COLUMN_LABELS.technician,
-      flex: 1,
-      minWidth: 150,
-      hide: hide('technician'),
-      // jobs.default_technician_id — the job's usual/prefill technician,
-      // deliberately NOT the same thing as a specific visit's own
-      // technician_id (that's assigned per-visit via VisitRow, in the Job
-      // Inspector's Visits list). The "Default technician" header exists
-      // specifically so this cell is never mistaken for the other one.
-      editable: (p: { data?: GridBlock }) => jobOf(p) != null,
-      cellClass: EDITABLE_CELL_CLASS,
-      valueGetter: (p) => jobOf(p)?.defaultTechnicianId ?? null,
-      valueFormatter: (p) => technicianLabel(p.value, technicianById),
-      cellEditor: SelectCellEditor,
-      // A function, not a fixed object: the option list must include THIS
-      // row's currently-assigned technician even when they're inactive
-      // (and so excluded from activeTechnicianOptions) — otherwise
-      // SelectCellEditor's <select> would have no <option> matching the
-      // current value, and the browser silently falls back to displaying
-      // the first option ("Unassigned") the moment the editor opens, even
-      // though the job's default_technician_id hasn't actually changed.
-      // Only ever adds this ONE extra option (the job's own current
-      // technician, if inactive) — a manager can still only ever pick an
-      // active technician (or Unassigned) for an actual new assignment.
-      cellEditorParams: (p: { data?: GridBlock }) => {
-        const currentId = jobOf(p)?.defaultTechnicianId ?? null;
-        const currentIsInactive = currentId != null && !activeTechnicianOptions.some((o) => o.value === currentId);
-        const currentInactiveTechnician = currentIsInactive ? technicianById.get(currentId) : undefined;
-        return {
-          options: currentInactiveTechnician
-            ? [{ value: currentInactiveTechnician.id, label: `${currentInactiveTechnician.name} (inactive)` }, ...activeTechnicianOptions]
-            : activeTechnicianOptions,
-          blankLabel: 'Unassigned',
-        };
-      },
-      valueSetter: (p) => {
-        const job = jobOf(p);
-        if (!job) return false;
-        const next = (p.newValue || null) as string | null;
-        if (next === job.defaultTechnicianId) return false;
-        const updated: JobRow = { ...job, defaultTechnicianId: next };
-        setJobOf(p, updated);
-        patchJobRowInCache(queryClient, updated);
-        return true;
-      },
-    },
-    {
       colId: 'contact',
       headerName: COLUMN_LABELS.contact,
       flex: 1.3,
@@ -491,7 +429,6 @@ export default function JobsGrid({ rows, groupBy, selectedJobId, onSelectJob, hi
   const [editError, setEditError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [contactPopoverJob, setContactPopoverJob] = useState<JobRow | null>(null);
-  const { data: technicians = [] } = useQuery({ queryKey: ['technicians'], queryFn: listTechnicians });
   const savedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   /** Shows the transient "Saved" toast, resetting its own auto-dismiss timer on each call so a second quick edit doesn't cut the first one's toast short. */
@@ -533,8 +470,8 @@ export default function JobsGrid({ rows, groupBy, selectedJobId, onSelectJob, hi
   );
   const gridContext = useMemo<GridBandContext>(() => ({ onToggleBand: toggleBand }), [toggleBand]);
   const columnDefs = useMemo(
-    () => buildColumnDefs(hiddenColumns, technicians, queryClient, setContactPopoverJob, onJobAction),
-    [hiddenColumns, technicians, queryClient, onJobAction],
+    () => buildColumnDefs(hiddenColumns, queryClient, setContactPopoverJob, onJobAction),
+    [hiddenColumns, queryClient, onJobAction],
   );
   const gridApiRef = useRef<GridApi<GridBlock> | null>(null);
 
@@ -554,9 +491,7 @@ export default function JobsGrid({ rows, groupBy, selectedJobId, onSelectJob, hi
    * through the exact repository functions/security pattern already
    * established: patchJob() (a narrow, single-field UPDATE — see
    * jobsRepository.ts, same shape as reportsRepository.ts's
-   * updateReport()) for the four plain job fields, and the existing
-   * assignJobTechnician() — unchanged — for the Default technician column.
-   * Both mutations invalidate ['jobRows'] on settle, the same
+   * updateReport()) for the four plain job fields. The mutation invalidates ['jobRows'] on settle, the same
    * invalidation every other job/visit mutation in this app already uses,
    * so a failed save is corrected by the resulting refetch rather than
    * silently left showing the optimistic (locally-mutated, in the
@@ -567,14 +502,6 @@ export default function JobsGrid({ rows, groupBy, selectedJobId, onSelectJob, hi
     onSuccess: () => showSaved(),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['jobRows'] }),
     onError: (err) => setEditError(err instanceof Error ? err.message : 'Failed to save change.'),
-  });
-
-  const assignMutation = useMutation({
-    mutationFn: ({ jobId, technicianId }: { jobId: string; technicianId: string | null }) =>
-      assignJobTechnician(jobId, technicianId),
-    onSuccess: () => showSaved(),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['jobRows'] }),
-    onError: (err) => setEditError(err instanceof Error ? err.message : 'Failed to assign technician.'),
   });
 
   return (
@@ -681,9 +608,6 @@ export default function JobsGrid({ rows, groupBy, selectedJobId, onSelectJob, hi
                 break;
               case 'price':
                 patchMutation.mutate({ jobId: job.id, patch: { pricePerVisit: job.pricePerVisit } });
-                break;
-              case 'technician':
-                assignMutation.mutate({ jobId: job.id, technicianId: job.defaultTechnicianId });
                 break;
               default:
                 break;

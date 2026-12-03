@@ -141,9 +141,9 @@ export interface Job {
   nextDueLabel: string;
   /** Derived from real `visits` rows — see `mapJobRow.ts`'s `deriveVisitState`. */
   status: JobStatus;
-  /** The default technician's name, `"Unassigned"`, or `"<name> (inactive)"` if the assigned technician has since been deactivated. */
+  /** The job's legacy default technician's name, `"Unassigned"`, or `"<name> (inactive)"`. No longer shown or searched (Dec 2026): technicians are chosen per visit. */
   technician: string;
-  /** `jobs.default_technician_id` — the job's usual/default technician. Independent of any individual visit's own assignee — drives the assignment editor and pre-fills the visit-booking form, but a visit can always be assigned a different technician. */
+  /** `jobs.default_technician_id` — legacy job-level technician. Kept as read, never written or used (Dec 2026): it no longer pre-fills bookings; each visit gets its own technician(s) when booked. New jobs save null. */
   defaultTechnicianId: string | null;
   /** Human-readable recurrence — a real, structured description when `schedule` exists, otherwise `frequencyRaw` (see CLAUDE.md section 6). */
   schedulePattern: string;

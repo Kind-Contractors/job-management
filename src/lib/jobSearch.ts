@@ -12,6 +12,6 @@ export function matchesJobSearch(job: JobRow, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
   const haystack =
-    `${job.buildingName} ${job.jobSummary} ${job.clientName} ${job.postcode} ${job.frequency} ${job.technician} ${job.schedulePattern} ${job.id}`.toLowerCase();
+    `${job.buildingName} ${job.jobSummary} ${job.clientName} ${job.postcode} ${job.frequency} ${job.schedulePattern} ${job.id}`.toLowerCase();
   return haystack.includes(q);
 }

@@ -316,8 +316,7 @@ export interface UpdateJobLifecycleInput {
  * All safeguard checks (unresolved visits, in-flight report work) happen
  * in the caller BEFORE this is ever invoked; this function itself performs
  * no business-rule validation and trusts the caller completely, matching
- * every other narrow, single-purpose mutation in this file (e.g.
- * assignJobTechnician).
+ * every other narrow, single-purpose mutation in this file.
  */
 export async function updateJobLifecycle(jobId: string, input: UpdateJobLifecycleInput): Promise<void> {
   const { error } = await supabase
@@ -336,34 +335,6 @@ export async function updateJobLifecycle(jobId: string, input: UpdateJobLifecycl
   }
 
   await logCurrentUserActivity('job', jobId, 'job_lifecycle_changed', `Status changed to ${input.lifecycleStatus}`);
-}
-
-/**
- * Assigns (or clears, if technicianId is null) a job's default/usual
- * technician — independent of any individual visit's own assignee. Does not
- * touch visits/schedules.
- */
-export async function assignJobTechnician(jobId: string, technicianId: string | null): Promise<void> {
-  const { data: before } = await supabase.from('jobs').select('default_technician_id').eq('id', jobId).maybeSingle();
-
-  const { error } = await supabase.from('jobs').update({ default_technician_id: technicianId }).eq('id', jobId);
-
-  if (error) {
-    throw new Error(`Failed to assign technician: ${error.message}`);
-  }
-
-  const beforeId = before?.default_technician_id ?? null;
-  if (beforeId === technicianId) return;
-
-  const idsToResolve = [beforeId, technicianId].filter((id): id is string => !!id);
-  const namesById = new Map<string, string>();
-  if (idsToResolve.length > 0) {
-    const { data: techs } = await supabase.from('technicians').select('id, name').in('id', idsToResolve);
-    for (const t of techs ?? []) namesById.set(t.id, t.name);
-  }
-  const beforeName = beforeId ? (namesById.get(beforeId) ?? 'Unknown') : 'Unassigned';
-  const afterName = technicianId ? (namesById.get(technicianId) ?? 'Unknown') : 'Unassigned';
-  await logCurrentUserActivity('job', jobId, 'job_default_technician_changed', `${beforeName} → ${afterName}`);
 }
 
 export interface JobEditInput {
@@ -416,8 +387,8 @@ export type JobPatchInput = Partial<JobEditInput>;
  * made to a different field in the same moment). Mirrors
  * reportsRepository.ts's updateReport() partial-patch pattern exactly.
  * updateJob() above is unchanged and still used by the full JobEditor form.
- * Never includes default_technician_id — that's assignJobTechnician()'s
- * job alone, reused as-is by the grid's Technician column.
+ * Never includes default_technician_id — technicians are assigned per
+ * visit, not per job.
  */
 export async function patchJob(jobId: string, input: JobPatchInput): Promise<void> {
   const { data: before } = await supabase.from('jobs').select(JOB_BEFORE_SELECT).eq('id', jobId).maybeSingle();
@@ -447,7 +418,6 @@ export interface JobCreateInput {
   pricingType: 'fixed' | 'variable';
   pricePerVisit: number | null;
   frequencyType: FrequencyType | null;
-  defaultTechnicianId: string | null;
 }
 
 /**
@@ -476,7 +446,8 @@ export async function createJob(input: JobCreateInput): Promise<string> {
       pricing_type: input.pricingType,
       price_per_visit: input.pricePerVisit,
       frequency_type: input.frequencyType,
-      default_technician_id: input.defaultTechnicianId,
+      // No job-level technician: each visit gets its own technician(s) when it is booked.
+      default_technician_id: null,
       source_file: 'manager_created',
     })
     .select('id')

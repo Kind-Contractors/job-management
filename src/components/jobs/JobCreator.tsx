@@ -12,7 +12,6 @@ import {
 } from '../../lib/firstDueSchedule';
 import { describeSchedule } from '../../lib/scheduleFormat';
 import { listBuildingRows } from '../../repository/buildingsRepository';
-import { listTechnicians } from '../../repository/techniciansRepository';
 import { FREQUENCY_TYPE_LABEL, computeDerivedPricing } from '../../repository/mapJobRow';
 import { parseJobSummary, parsePricePerVisit } from './JobEditor';
 
@@ -27,7 +26,6 @@ interface FormState {
   pricingType: 'fixed' | 'variable';
   pricePerVisit: string;
   frequencyType: FrequencyType | '';
-  defaultTechnicianId: string;
   /** 'YYYY-MM-DD' or '' — blank means "create the job with no schedule", exactly as this form always did. */
   firstDueDate: string;
   firstDuePattern: FirstDuePattern;
@@ -43,7 +41,6 @@ function blankForm(presetBuildingId?: string, defaultFrequencyType?: FrequencyTy
     pricingType: 'fixed',
     pricePerVisit: '',
     frequencyType: defaultFrequencyType ?? '',
-    defaultTechnicianId: '',
     firstDueDate: '',
     firstDuePattern: 'fixed_date',
     rollForwardOnWeekend: true,
@@ -71,7 +68,6 @@ function toInput(form: FormState): JobCreateInput | null {
     pricingType: form.pricingType,
     pricePerVisit,
     frequencyType: form.frequencyType || null,
-    defaultTechnicianId: form.defaultTechnicianId || null,
   };
 }
 
@@ -103,8 +99,6 @@ export default function JobCreator({ buildingId, defaultFrequencyType, onCreated
   const [scheduleFailure, setScheduleFailure] = useState<{ jobId: string; message: string } | null>(null);
 
   const { data: buildingRows = [] } = useQuery({ queryKey: ['buildingRows'], queryFn: listBuildingRows });
-  const { data: technicians = [] } = useQuery({ queryKey: ['technicians'], queryFn: listTechnicians });
-  const activeTechnicians = technicians.filter((t) => t.isActive);
 
   const presetBuilding = buildingId ? buildingRows.find((b) => b.id === buildingId) : undefined;
   const selectedBuilding = buildingRows.find((b) => b.id === form.buildingId);
@@ -399,22 +393,6 @@ export default function JobCreator({ buildingId, defaultFrequencyType, onCreated
               ? 'Variable pricing — no fixed monthly/yearly total.'
               : 'Set a frequency to calculate monthly/yearly totals.'}
         </div>
-
-        <label className="flex flex-col gap-1 text-[11px] text-neutral-600">
-          Technician (optional)
-          <select
-            value={form.defaultTechnicianId}
-            onChange={(e) => setForm({ ...form, defaultTechnicianId: e.target.value })}
-            className="border border-neutral-300 px-2 py-1 text-[12.5px] text-ink outline-none focus:border-teal"
-          >
-            <option value="">Unassigned</option>
-            {activeTechnicians.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        </label>
 
         {error && <div className="text-[11.5px] text-missed-fg">{error}</div>}
 
