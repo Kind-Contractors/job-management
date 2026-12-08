@@ -7,12 +7,17 @@
 //   * the report and visit are saved once, before any of this runs (OfficeReportForm, idempotent per request id), and are never re-sent
 //     by a media retry.
 // Pure apart from the injected upload functions, so the whole sequence can be tested without a network.
-import { REPORT_VIDEO_LIMITS, VIDEO_PHASE_LABEL, checkVideoSelection, countVideos, type VideoPhase } from './reportVideoRules';
+import { REPORT_VIDEO_LIMITS, VIDEO_PHASES, VIDEO_PHASE_LABEL, checkVideoSelection, isVideoPhase, type VideoPhase } from './reportVideoRules';
 import type { VideoMime, VideoExt } from './reportVideoRules';
+import { PHOTO_PHASES, PHOTO_SECTION_LABEL, type PhotoPhase } from './photoPhases';
 
-export type MediaPhase = VideoPhase;
-export const MEDIA_PHASES: MediaPhase[] = ['before', 'during', 'after'];
-export const MEDIA_PHASE_LABEL = VIDEO_PHASE_LABEL;
+/**
+ * The sections shown: the photo sections (Before / During / After / Other Photos). A VIDEO can only be in the first three
+ * (VIDEO_PHASES) - Other Photos is for photos only, so it offers no "+ Video" and a video is never moved into it.
+ */
+export type MediaPhase = PhotoPhase;
+export const MEDIA_PHASES: readonly MediaPhase[] = PHOTO_PHASES;
+export const MEDIA_PHASE_LABEL: Record<MediaPhase, string> = PHOTO_SECTION_LABEL;
 
 /**
  * 'checking' - a video whose length and poster are still being read; 'ready' - chosen, not sent yet; 'adding' - being added now;
@@ -44,16 +49,21 @@ export function pendingMedia(items: StagedMedia[]): StagedMedia[] {
   return items.filter((m) => m.status === 'ready' || m.status === 'failed' || m.status === 'adding');
 }
 
+/** The chosen videos plus the ones already on the visit - each counted under its own section. */
+function allVideos(items: StagedMedia[], existing: { phase: VideoPhase }[]): { phase: MediaPhase }[] {
+  return [...existing, ...items.filter((m) => m.kind === 'video')];
+}
+
 /**
  * Video limits with what is already on the visit (a technician may have added videos to a visit that has no report yet) plus what is
  * chosen here. Null when everything fits. Checked again just before saving, because choosing a different visit changes the first part.
  */
-export function stagedVideoProblem(items: StagedMedia[], existing: { phase: MediaPhase }[]): string | null {
-  const videos = [...existing, ...items.filter((m) => m.kind === 'video')];
+export function stagedVideoProblem(items: StagedMedia[], existing: { phase: VideoPhase }[]): string | null {
+  const videos = allVideos(items, existing);
   if (videos.length > REPORT_VIDEO_LIMITS.maxPerVisit) {
     return `A report can have at most ${REPORT_VIDEO_LIMITS.maxPerVisit} videos${existing.length ? ` (this visit already has ${existing.length})` : ''}. Remove some first.`;
   }
-  for (const phase of MEDIA_PHASES) {
+  for (const phase of VIDEO_PHASES) {
     const n = videos.filter((v) => v.phase === phase).length;
     if (n > REPORT_VIDEO_LIMITS.maxPerPhase) {
       return `The ${VIDEO_PHASE_LABEL[phase]} section can have at most ${REPORT_VIDEO_LIMITS.maxPerPhase} videos${existing.length ? ' (counting the ones already on this visit)' : ''}. Remove or move some first.`;
@@ -63,23 +73,26 @@ export function stagedVideoProblem(items: StagedMedia[], existing: { phase: Medi
 }
 
 /** The pick-time check for one more video in `phase` (type, size, per-section and per-report limits). */
-export function checkStagedVideo(file: File, phase: MediaPhase, items: StagedMedia[], existing: { phase: MediaPhase }[]) {
-  return checkVideoSelection(file, phase, countVideos([...existing, ...items.filter((m) => m.kind === 'video')], phase));
+export function checkStagedVideo(file: File, phase: VideoPhase, items: StagedMedia[], existing: { phase: VideoPhase }[]) {
+  const videos = allVideos(items, existing);
+  return checkVideoSelection(file, phase, { inPhase: videos.filter((v) => v.phase === phase).length, inVisit: videos.length });
 }
 
-/** Sections a video could move to: the other two, minus any that is already full. Photos can always move. */
-export function moveTargets(item: StagedMedia, items: StagedMedia[], existing: { phase: MediaPhase }[]): MediaPhase[] {
-  const others = MEDIA_PHASES.filter((p) => p !== item.phase);
-  if (item.kind === 'photo') return others;
-  const videos = [...existing, ...items.filter((m) => m.kind === 'video')];
-  return others.filter((p) => videos.filter((v) => v.phase === p).length < REPORT_VIDEO_LIMITS.maxPerPhase);
+/**
+ * Sections a file could move to. A photo: any other photo section, Other Photos included. A video: the other video sections (never
+ * Other Photos), minus any that is already full.
+ */
+export function moveTargets(item: StagedMedia, items: StagedMedia[], existing: { phase: VideoPhase }[]): MediaPhase[] {
+  if (item.kind === 'photo') return MEDIA_PHASES.filter((p) => p !== item.phase);
+  const videos = allVideos(items, existing);
+  return VIDEO_PHASES.filter((p) => p !== item.phase && videos.filter((v) => v.phase === p).length < REPORT_VIDEO_LIMITS.maxPerPhase);
 }
 
 export interface MediaUploadDeps {
   addPhoto: (input: { reportId: string; visitId: string; phase: MediaPhase; file: File; actor: string; includeInClientReport: boolean }) => Promise<{ id: string }>;
   addVideo: (input: {
     visitId: string;
-    phase: MediaPhase;
+    phase: VideoPhase;
     file: File;
     mime: VideoMime;
     ext: VideoExt;
@@ -112,6 +125,12 @@ export async function uploadStagedMedia(
     .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'photo' ? -1 : 1));
   for (const item of queue) {
     const explain = item.kind === 'photo' ? deps.explainPhotoError : deps.explainVideoError;
+    if (item.kind === 'video' && !isVideoPhase(item.phase)) {
+      // Never offered (no "+ Video" in Other Photos, and a video can't be moved there) - and the database refuses it anyway.
+      set(item.id, { status: 'failed', error: 'Videos can only be in Before, During or After. Move it there first.' });
+      continue;
+    }
+    const videoPhase = item.phase as VideoPhase;
     set(item.id, { status: 'adding', error: undefined, progress: 0 });
     try {
       // The inclusion choice goes INTO the insert: the row never exists with any other value.
@@ -121,7 +140,7 @@ export async function uploadStagedMedia(
           : (
               await deps.addVideo({
                 visitId: target.visitId,
-                phase: item.phase,
+                phase: videoPhase,
                 file: item.file,
                 mime: item.video!.mime,
                 ext: item.video!.ext,

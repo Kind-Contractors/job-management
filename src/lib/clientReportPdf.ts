@@ -10,6 +10,7 @@ import {
   photoTag,
   planPhotoLayout,
   orderedPhotoEntries,
+  PHOTO_PHASE_LABEL,
   type OrderedPhotoEntry,
   type PhotoPhase,
 } from './clientReportPhotoLayout';
@@ -28,6 +29,7 @@ const BAND_LABEL: Rgb = [192, 217, 198];
 const MEDIUM_GREEN: Rgb = [115, 193, 127]; // #73C17F
 const LIGHT_GREEN: Rgb = [228, 240, 195]; // #E4F0C3
 const WHITE: Rgb = [255, 255, 255];
+const LIGHT_GREY: Rgb = [231, 232, 228]; // #E7E8E4 - the Other Photos tag
 const TEXT_DARK: Rgb = [28, 40, 28]; // Near-Black Green #1C281C
 const TEXT_MED: Rgb = [84, 94, 86];
 const TEXT_LIGHT: Rgb = [132, 140, 133];
@@ -372,7 +374,7 @@ function drawRunningHeader(ctx: Ctx): void {
   doc.setLineWidth(1);
 }
 
-/** The Before / During / After tag laid over a photo's top-left corner. */
+/** The Before / During / After / Other tag laid over a photo's top-left corner. */
 function drawPhotoTag(ctx: Ctx, entry: OrderedPhotoEntry<unknown>, x: number, y: number, size: 'large' | 'small'): void {
   const { doc } = ctx;
   const large = size === 'large';
@@ -383,9 +385,17 @@ function drawPhotoTag(ctx: Ctx, entry: OrderedPhotoEntry<unknown>, x: number, y:
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(fontSize);
   const width = doc.getTextWidth(text) + padding * 2;
-  const fill: Rgb = entry.phase === 'after' ? MEDIUM_GREEN : entry.phase === 'during' ? LIGHT_GREEN : WHITE;
+  const fill: Rgb = entry.phase === 'after' ? MEDIUM_GREEN : entry.phase === 'during' ? LIGHT_GREEN : entry.phase === 'other' ? LIGHT_GREY : WHITE;
   doc.setFillColor(...fill);
-  doc.roundedRect(x, y, width, height, height / 2, height / 2, 'F');
+  if (entry.phase === 'other') {
+    // Light grey is close to the mat behind a photo that doesn't fill its frame, so the Other tag gets an outline to stay legible.
+    doc.setDrawColor(...BAND_DIVIDER);
+    doc.setLineWidth(0.75);
+    doc.roundedRect(x, y, width, height, height / 2, height / 2, 'FD');
+    doc.setLineWidth(1);
+  } else {
+    doc.roundedRect(x, y, width, height, height / 2, height / 2, 'F');
+  }
   doc.setTextColor(...DARK_TEAL);
   doc.text(text, x + padding, y + height / 2 + fontSize * 0.34);
 }
@@ -633,10 +643,12 @@ export async function generateClientReportPdf(
   // --- Photographs ---
   const plan = planPhotoLayout(preparedPhotos);
 
-  /** Section heading (bold + green underline) with a small grey note at the right edge. */
+  /** Section heading (bold + green underline) with a small grey note at the right edge (none when `note` is empty). */
   const drawPhotoSectionHeading = (title: string, note: string) => {
-    setFont(ctx, 'normal', 9, TEXT_LIGHT);
-    doc.text(note, pageWidth - marginX, y, { align: 'right' });
+    if (note) {
+      setFont(ctx, 'normal', 9, TEXT_LIGHT);
+      doc.text(note, pageWidth - marginX, y, { align: 'right' });
+    }
     drawHeading(title, marginX);
     y += HEADING_HEIGHT + 2;
   };
@@ -652,20 +664,28 @@ export async function generateClientReportPdf(
     y += frameHeight + 30;
   }
 
-  if (plan.rest.length > 0) {
+  /** A titled section of photos in the compact grid, 3 across. */
+  const drawPhotoGrid = (title: string, note: string, entries: OrderedPhotoEntry<PreparedReportPhoto>[]) => {
     const gap = 12;
     const cellWidth = (contentWidth - gap * (PHOTO_GRID_COLUMNS - 1)) / PHOTO_GRID_COLUMNS;
     const cellHeight = cellWidth / PHOTO_CELL_ASPECT;
     const rowHeight = cellHeight + gap;
     ensureSpace(HEADING_HEIGHT + 2 + cellHeight);
-    drawPhotoSectionHeading(plan.hero ? 'More photos' : 'Site photographs', 'Photos taken on site');
-    for (let rowStart = 0; rowStart < plan.rest.length; rowStart += PHOTO_GRID_COLUMNS) {
+    drawPhotoSectionHeading(title, note);
+    for (let rowStart = 0; rowStart < entries.length; rowStart += PHOTO_GRID_COLUMNS) {
       ensureSpace(cellHeight);
-      for (let col = 0; col < PHOTO_GRID_COLUMNS && rowStart + col < plan.rest.length; col += 1) {
-        drawPhoto(ctx, plan.rest[rowStart + col], marginX + col * (cellWidth + gap), y, cellWidth, cellHeight, 'small');
+      for (let col = 0; col < PHOTO_GRID_COLUMNS && rowStart + col < entries.length; col += 1) {
+        drawPhoto(ctx, entries[rowStart + col], marginX + col * (cellWidth + gap), y, cellWidth, cellHeight, 'small');
       }
       y += rowHeight;
     }
+  };
+
+  if (plan.rest.length > 0) drawPhotoGrid(plan.hero ? 'More photos' : 'Site photographs', 'Photos taken on site', plan.rest);
+  // Other Photos (drone shots, issues to show the client...) always come after Before / During / After, with no right-hand note.
+  if (plan.other.length > 0) {
+    if (plan.rest.length > 0) y += 18; // the grid above leaves only its row gap; match the breathing room the hero leaves (30)
+    drawPhotoGrid(PHOTO_PHASE_LABEL.other, '', plan.other);
   }
 
   // --- Videos ---

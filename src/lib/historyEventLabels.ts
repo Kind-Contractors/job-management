@@ -51,15 +51,19 @@ export const HISTORY_EVENT_LABEL: Record<string, string> = {
 };
 
 const VIDEO_PHASE_DETAIL: Record<string, string> = { before: 'Before section', during: 'During section', after: 'After section' };
+/** Photos have a fourth section, Other Photos (videos never do - see photoPhases.ts). */
+const PHOTO_PHASE_DETAIL: Record<string, string> = { ...VIDEO_PHASE_DETAIL, other: 'Other Photos section' };
 
 /** The detail line shown under an event's title; most events pass straight through. */
 export function historyEventDetail(eventType: string, detail: string | null): string | null {
   if (!detail) return detail;
-  if (eventType === 'report_video_added' || eventType === 'report_video_removed' || eventType === 'report_photo_added' || eventType === 'report_photo_removed') return VIDEO_PHASE_DETAIL[detail] ?? detail;
+  if (eventType === 'report_video_added' || eventType === 'report_video_removed') return VIDEO_PHASE_DETAIL[detail] ?? detail;
+  if (eventType === 'report_photo_added' || eventType === 'report_photo_removed') return PHOTO_PHASE_DETAIL[detail] ?? detail;
   // A move is written as "from:to" (for example "before:during").
   if (eventType === 'report_photo_moved' || eventType === 'report_video_moved') {
+    const sections = eventType === 'report_photo_moved' ? PHOTO_PHASE_DETAIL : VIDEO_PHASE_DETAIL;
     const [from, to] = detail.split(':');
-    if (from && to && VIDEO_PHASE_DETAIL[from] && VIDEO_PHASE_DETAIL[to]) return `${VIDEO_PHASE_DETAIL[from]} → ${VIDEO_PHASE_DETAIL[to]}`;
+    if (from && to && sections[from] && sections[to]) return `${sections[from]} → ${sections[to]}`;
   }
   if (eventType === 'report_video_links_issued') {
     const m = /^(\d+) link\(s\), valid (\d+) days?$/.exec(detail);

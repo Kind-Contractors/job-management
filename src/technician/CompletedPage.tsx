@@ -6,8 +6,10 @@ import { getDraft, getVisitPhotos, removeQueuedPhoto, retryPhoto, subscribeSyncE
 import type { DraftReport, PendingPhoto } from './offline/db';
 import { technicianKeys, useTechnicianUserId } from './queryKeys';
 import { isReportSyncedToServer, photoProblemText, reportSyncSummary } from './reportSyncStatus';
+import { PHOTO_TAG_LABEL } from '../lib/photoPhases';
 
-const PHASE_LABEL: Record<PendingPhoto['phase'], string> = { before: 'Before', during: 'During', after: 'After' };
+/** "Before photo", "Other photo"... - the short photo-section name (src/lib/photoPhases.ts). */
+const PHASE_LABEL: Record<PendingPhoto['phase'], string> = PHOTO_TAG_LABEL;
 
 /** The photos of a completed report that haven't uploaded, each with its reason in plain words, "Try again" and - only for a photo
  * this phone can't read - "Remove" (it could never upload and would hold the report back for good). */

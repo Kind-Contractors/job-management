@@ -10,6 +10,11 @@ export type VideoPhase = 'before' | 'during' | 'after';
 export const VIDEO_PHASES: VideoPhase[] = ['before', 'during', 'after'];
 export const VIDEO_PHASE_LABEL: Record<VideoPhase, string> = { before: 'Before', during: 'During', after: 'After' };
 
+/** True for a section a video may be in. Photos have a fourth section (Other Photos, 'other'); videos never do. */
+export function isVideoPhase(value: unknown): value is VideoPhase {
+  return typeof value === 'string' && (VIDEO_PHASES as string[]).includes(value);
+}
+
 export const REPORT_VIDEO_LIMITS = {
   /** 150 MiB - equal to the bucket's file_size_limit and report_videos_size_check. */
   maxBytes: 157_286_400,

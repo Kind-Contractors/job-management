@@ -15,7 +15,6 @@ import {
   signReportPhotoUrls,
   updatePhotoClientInclusion,
   updateReport,
-  type ReportPhoto,
 } from "../repository/reportsRepository";
 import { isReportDelivered } from "../lib/statusPresentation";
 import { useAuth } from "../auth/AuthProvider";
@@ -60,6 +59,7 @@ import {
   planPhotoLayout,
   type OrderedPhotoEntry,
 } from "../lib/clientReportPhotoLayout";
+import { OTHER_PHOTO_PHASE, PHOTO_SECTION_LABEL, SEQUENCE_PHOTO_PHASES, type PhotoPhase } from "../lib/photoPhases";
 import type { JobContactSummary } from "../domain/types";
 import { buildSendClientReportInput } from "../lib/clientEmailSend";
 import AutoGrowTextarea from "../components/shared/AutoGrowTextarea";
@@ -256,12 +256,6 @@ interface ClientReportRow {
   visit: JobVisitSummary;
 }
 
-const PHASE_LABEL: Record<ReportPhoto["phase"], string> = {
-  before: "Before",
-  during: "During",
-  after: "After",
-};
-
 /**
  * Styled to read as a physical page sitting on the workspace (shadow,
  * generous margin) rather than another app panel — the surrounding wrapper in
@@ -317,7 +311,7 @@ function ClientReportPreview({ model }: { model: ClientReportModel }) {
           size === "large"
             ? "top-2.5 left-2.5 px-3 py-1 text-[11px]"
             : "top-1.5 left-1.5 px-2 py-0.5 text-[9px]"
-        } ${entry.phase === "after" ? "bg-green" : entry.phase === "during" ? "bg-green-light" : "bg-white"}`}
+        } ${entry.phase === "after" ? "bg-green" : entry.phase === "during" ? "bg-green-light" : entry.phase === "other" ? "bg-grey ring-1 ring-teal/40" : "bg-white"}`}
       >
         {photoTag(entry)}
       </span>
@@ -477,6 +471,21 @@ function ClientReportPreview({ model }: { model: ClientReportModel }) {
                 }}
               >
                 {plan.rest.map((entry) => photoFrame(entry, "small"))}
+              </div>
+            </div>
+          )}
+
+          {/* Other Photos: always after Before / During / After, in their own section, with no right-hand note (as in the PDF). */}
+          {plan.other.length > 0 && (
+            <div className="mt-6" data-testid="client-preview-other-photos">
+              {sectionHeading(PHOTO_SECTION_LABEL.other)}
+              <div
+                className="mt-3 grid gap-2"
+                style={{
+                  gridTemplateColumns: `repeat(${PHOTO_GRID_COLUMNS}, minmax(0, 1fr))`,
+                }}
+              >
+                {plan.other.map((entry) => photoFrame(entry, "small"))}
               </div>
             </div>
           )}
@@ -995,6 +1004,59 @@ export default function ReadyForClientPage({
     }
   };
 
+  /** One section of the "select which to include" grid (nothing when the section has no photos). */
+  const renderInclusionPhase = (phase: PhotoPhase) => {
+    const phasePhotos = photos.filter(
+      (p) => p.phase === phase,
+    );
+    if (phasePhotos.length === 0) return null;
+    return (
+      <div key={phase}>
+        <div className="mb-1 font-heading text-[9.5px] font-semibold tracking-[0.1em] text-neutral-500 uppercase">
+          {PHOTO_SECTION_LABEL[phase]}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {phasePhotos.map((p) => (
+            <label
+              key={p.id}
+              className="relative block h-20 w-20 cursor-pointer"
+              title={
+                p.includeInClientReport
+                  ? "Included — click to exclude"
+                  : "Excluded — click to include"
+              }
+            >
+              {photoUrls[p.id] && (
+                <img
+                  src={photoUrls[p.id]}
+                  alt=""
+                  className={`h-20 w-20 border object-cover ${p.includeInClientReport ? "border-teal" : "border-neutral-300 opacity-40"}`}
+                />
+              )}
+              {/* Real checkbox, just repositioned as a corner overlay — same mutation, same keyboard/tab behavior, no separate "Include" label row taking up vertical space. */}
+              <input
+                type="checkbox"
+                checked={p.includeInClientReport}
+                onChange={(e) =>
+                  togglePhotoMutation.mutate({
+                    photoId: p.id,
+                    included: e.target.checked,
+                  })
+                }
+                aria-label={
+                  p.includeInClientReport
+                    ? "Included in client report"
+                    : "Not included in client report"
+                }
+                className="absolute top-0.5 right-0.5 h-3.5 w-3.5 cursor-pointer accent-teal"
+              />
+            </label>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="flex min-h-0 flex-1">
       <div className="flex w-[320px] flex-none flex-col border-r border-divider bg-white">
@@ -1288,60 +1350,14 @@ export default function ReadyForClientPage({
                       {/* Phases sit side by side (not stacked) so each column's thumbnails can be
                           larger — three narrow wrapped rows wasted most of the card's width before. */}
                       <div className="mt-1.5 grid grid-cols-3 gap-3">
-                        {(["before", "during", "after"] as const).map(
-                          (phase) => {
-                            const phasePhotos = photos.filter(
-                              (p) => p.phase === phase,
-                            );
-                            if (phasePhotos.length === 0) return null;
-                            return (
-                              <div key={phase}>
-                                <div className="mb-1 font-heading text-[9.5px] font-semibold tracking-[0.1em] text-neutral-500 uppercase">
-                                  {PHASE_LABEL[phase]}
-                                </div>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {phasePhotos.map((p) => (
-                                    <label
-                                      key={p.id}
-                                      className="relative block h-20 w-20 cursor-pointer"
-                                      title={
-                                        p.includeInClientReport
-                                          ? "Included — click to exclude"
-                                          : "Excluded — click to include"
-                                      }
-                                    >
-                                      {photoUrls[p.id] && (
-                                        <img
-                                          src={photoUrls[p.id]}
-                                          alt=""
-                                          className={`h-20 w-20 border object-cover ${p.includeInClientReport ? "border-teal" : "border-neutral-300 opacity-40"}`}
-                                        />
-                                      )}
-                                      {/* Real checkbox, just repositioned as a corner overlay — same mutation, same keyboard/tab behavior, no separate "Include" label row taking up vertical space. */}
-                                      <input
-                                        type="checkbox"
-                                        checked={p.includeInClientReport}
-                                        onChange={(e) =>
-                                          togglePhotoMutation.mutate({
-                                            photoId: p.id,
-                                            included: e.target.checked,
-                                          })
-                                        }
-                                        aria-label={
-                                          p.includeInClientReport
-                                            ? "Included in client report"
-                                            : "Not included in client report"
-                                        }
-                                        className="absolute top-0.5 right-0.5 h-3.5 w-3.5 cursor-pointer accent-teal"
-                                      />
-                                    </label>
-                                  ))}
-                                </div>
-                              </div>
-                            );
-                          },
-                        )}
+                        {SEQUENCE_PHOTO_PHASES.map(renderInclusionPhase)}
                       </div>
+                      {/* Other Photos: a separate section below Before / During / After - same tick, same rules. */}
+                      {photos.some((p) => p.phase === OTHER_PHOTO_PHASE) && (
+                        <div className="mt-3 border-t border-divider pt-3" data-testid="inclusion-other-photos">
+                          {renderInclusionPhase(OTHER_PHOTO_PHASE)}
+                        </div>
+                      )}
                     </div>
                   )}
 

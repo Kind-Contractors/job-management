@@ -22,21 +22,21 @@ function view(over: Partial<ReportPhotosViewProps> = {}) {
 const phaseBlock = (html: string, phase: string) => {
   const start = html.indexOf(`data-testid="photo-phase-${phase}"`);
   assert.ok(start >= 0, `phase ${phase} is shown`);
-  const next = ['before', 'during', 'after'].map((p) => html.indexOf(`data-testid="photo-phase-${p}"`, start + 10)).filter((i) => i > start);
+  const next = ['before', 'during', 'after', 'other'].map((p) => html.indexOf(`data-testid="photo-phase-${p}"`, start + 10)).filter((i) => i > start);
   return html.slice(start, next.length ? Math.min(...next) : html.length);
 };
 const addButton = (block: string) => block.match(/<button[^>]*>\s*\+ Add photo\s*<\/button>/)?.[0] ?? '';
 
 test('EVERY section is always shown with its own "+ Add photo" button and a file chooser, even with no photos', () => {
   const html = view();
-  for (const phase of ['before', 'during', 'after']) {
+  for (const phase of ['before', 'during', 'after', 'other']) {
     const block = phaseBlock(html, phase);
     assert.match(block, /\(0\)/);
     assert.match(block, />None</);
     assert.match(addButton(block), /\+ Add photo/);
     assert.doesNotMatch(addButton(block), /\sdisabled=""/);
   }
-  assert.equal((html.match(/type="file"/g) ?? []).length, 3);
+  assert.equal((html.match(/type="file"/g) ?? []).length, 4);
   assert.match(html, /accept="image\/\*"/);
   assert.match(html, /multiple/);
   assert.match(html, /aria-label="Choose photos for the Before section"/);
@@ -77,7 +77,7 @@ test('PROGRESS, REFUSALS and NOTES are shown where they belong; adding disables 
   assert.match(phaseBlock(html, 'during'), /Adding photo 2 of 3…/);
   assert.match(phaseBlock(html, 'after'), /role="alert"[^>]*>“plan\.pdf” is not a photo/);
   assert.match(html, /role="status"[^>]*>A photo was removed from the report/);
-  for (const p of ['before', 'during', 'after']) assert.match(addButton(phaseBlock(html, p)), /\sdisabled=""/);
+  for (const p of ['before', 'during', 'after', 'other']) assert.match(addButton(phaseBlock(html, p)), /\sdisabled=""/);
 });
 
 test('A per-photo failure (for example the database refused a change) shows under that photo only', () => {
@@ -90,7 +90,7 @@ test('A per-photo failure (for example the database refused a change) shows unde
 test('COMPLETED: add, delete and the include ticks are all locked and the reason is shown', () => {
   const html = view({ photos: [photo('a', 'before')], urls: { a: 'https://x/a.jpg' }, completed: true });
   assert.match(html, /This report is Completed, so photos can’t be added, removed, moved or unticked\. Reopen it first/);
-  for (const p of ['before', 'during', 'after']) {
+  for (const p of ['before', 'during', 'after', 'other']) {
     assert.match(addButton(phaseBlock(html, p)), /\sdisabled=""/);
     assert.match(addButton(phaseBlock(html, p)), /This report is Completed/);
   }
@@ -107,13 +107,14 @@ test('NOT COMPLETED: everything is enabled (awaiting review, returned and approv
   assert.match(html.split('data-testid="report-photo"')[1], /aria-label="Move before photo to another section"/);
 });
 
-test('MOVE: every photo offers the OTHER two sections only, never the one it is already in', () => {
+test('MOVE: every photo offers the OTHER sections only (Other Photos included), never the one it is already in', () => {
   const html = view({ photos: [photo('a', 'before'), photo('c', 'after')], urls: { a: 'https://x/a.jpg', c: 'https://x/c.jpg' } });
   const [first, second] = html.split('data-testid="report-photo"').slice(1);
   assert.match(first, /aria-label="Move before photo to another section"/);
   assert.match(first, />Move to…</);
   assert.match(first, /<option value="during">During<\/option>/);
   assert.match(first, /<option value="after">After<\/option>/);
+  assert.match(first, /<option value="other">Other Photos<\/option>/);
   assert.doesNotMatch(first, /<option value="before">/);
   assert.match(second, /<option value="before">Before<\/option>/);
   assert.match(second, /<option value="during">During<\/option>/);
@@ -156,4 +157,59 @@ test('HISTORY: photo added / removed have friendly titles and show the section',
   assert.equal(historyEventDetail('report_photo_moved', 'before:during'), 'Before section → During section');
   assert.equal(historyEventDetail('report_photo_moved', 'after:before'), 'After section → Before section');
   assert.equal(historyEventDetail('report_photo_moved', 'nonsense'), 'nonsense', 'an unknown detail is shown as it is');
+});
+
+test('OTHER PHOTOS: its own section, last, with its count, "+ Add photo", file chooser and the same Include / Move / Delete controls', () => {
+  const html = view({
+    photos: [photo('a', 'before'), photo('o1', 'other'), photo('o2', 'other', { includeInClientReport: false })],
+    urls: { a: 'https://x/a.jpg', o1: 'https://x/o1.jpg', o2: 'https://x/o2.jpg' },
+  });
+  const order = ['before', 'during', 'after', 'other'].map((p) => html.indexOf(`data-testid="photo-phase-${p}"`));
+  assert.deepEqual([...order].sort((x, y) => x - y), order, 'Before, During, After, then Other Photos');
+  const block = phaseBlock(html, 'other');
+  assert.match(block, /Other Photos \(2\)/);
+  assert.match(addButton(block), /\+ Add photo/);
+  assert.match(block, /aria-label="Choose photos for the Other Photos section"/);
+  const [o1, o2] = block.split('data-testid="report-photo"').slice(1);
+  assert.match(o1, /<input type="checkbox"[^>]*aria-label="Include other photo in the client report"[^>]*\schecked=""/, 'included by default, like every photo');
+  assert.doesNotMatch(o2, /<input type="checkbox"[^>]*\schecked=""/, 'and can be unticked');
+  assert.match(o2, /opacity-40/);
+  assert.match(o1, /aria-label="Delete other photo"/);
+  assert.match(o1, /aria-label="Move other photo to another section"/);
+  for (const [value, label] of [['before', 'Before'], ['during', 'During'], ['after', 'After']]) assert.match(o1, new RegExp(`<option value="${value}">${label}</option>`));
+  assert.doesNotMatch(o1, /<option value="other">/, 'not offered the section it is already in');
+});
+
+test('OTHER PHOTOS on a Completed report is locked like every other section', () => {
+  const html = view({ photos: [photo('o', 'other')], urls: { o: 'https://x/o.jpg' }, completed: true });
+  const block = phaseBlock(html, 'other');
+  assert.match(addButton(block), /\sdisabled=""/);
+  assert.match(block, /<input type="checkbox"[^>]*\sdisabled=""/);
+  assert.doesNotMatch(block, /<select/);
+  assert.doesNotMatch(block, /aria-label="Delete other photo"/);
+});
+
+test('HISTORY: Other Photos is named in photo events; video events never mention it', () => {
+  assert.equal(historyEventDetail('report_photo_added', 'other'), 'Other Photos section');
+  assert.equal(historyEventDetail('report_photo_removed', 'other'), 'Other Photos section');
+  assert.equal(historyEventDetail('report_photo_moved', 'before:other'), 'Before section → Other Photos section');
+  assert.equal(historyEventDetail('report_photo_moved', 'other:after'), 'Other Photos section → After section');
+  assert.equal(historyEventDetail('report_video_moved', 'before:during'), 'Before section → During section', 'video moves unchanged');
+  assert.equal(historyEventDetail('report_video_added', 'other'), 'other', 'a video is never in Other Photos, so no friendly name is invented');
+});
+
+test('LAYOUT: Before / During / After sit together in one grid; Other Photos is a separate section below it, with its own heading and "+ Add photo"', () => {
+  const html = view({ photos: [photo('b', 'before'), photo('o', 'other')], urls: { b: 'https://x/b.jpg', o: 'https://x/o.jpg' } });
+  const gridStart = html.indexOf('class="grid grid-cols-3');
+  const otherStart = html.indexOf('data-testid="photo-phase-other"');
+  assert.ok(gridStart >= 0 && otherStart > gridStart, 'the sequence grid comes first');
+  const grid = html.slice(gridStart, otherStart);
+  for (const p of ['before', 'during', 'after']) assert.match(grid, new RegExp(`data-testid="photo-phase-${p}"`), `${p} is in the grid`);
+  const between = html.slice(html.lastIndexOf('data-testid="photo-phase-after"'), otherStart);
+  assert.match(between, /border-t border-divider/, 'Other Photos starts a new, ruled-off section');
+  const other = phaseBlock(html, 'other');
+  assert.match(other, /text-\[10\.5px\][^"]*text-neutral-700[^"]*uppercase"[^>]*>Other Photos \(1\)/, 'with a section-level heading');
+  assert.match(addButton(other), /\+ Add photo/);
+  assert.match(other, /aria-label="Move other photo to another section"/);
+  assert.match(other, /aria-label="Include other photo in the client report"/);
 });

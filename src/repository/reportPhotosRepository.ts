@@ -119,7 +119,7 @@ export async function addReportPhoto(input: AddReportPhotoInput): Promise<Report
 }
 
 /**
- * Moves one photo to another section (Before / During / After) - for when a technician filed everything under one heading. ONLY the
+ * Moves one photo to another section (Before / During / After / Other Photos) - for when a technician filed everything under one heading. ONLY the
  * phase column is written: the file is not touched or re-uploaded (its path keeps the old section's folder name, which is just how it
  * was named - nothing reads the section from the path), and "Include for client", the upload status and the technician stay as they are.
  *

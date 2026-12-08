@@ -304,7 +304,40 @@ test('VIDEO LIMITS before saving: 3 per section and 8 per report, counting video
   assert.equal(stagedVideoProblem(eight, []), null);
   assert.match(stagedVideoProblem(eight, [{ phase: 'after' }])!, /at most 8 videos \(this visit already has 1\)/);
   assert.deepEqual(moveTargets(vid('x', 'after'), three, []), ['during'], 'Before is full');
-  assert.deepEqual(moveTargets(staged('p'), three, []), ['during', 'after'], 'photos have no such limit');
+  assert.deepEqual(moveTargets(staged('p'), three, []), ['during', 'after', 'other'], 'photos have no such limit, and can go to Other Photos');
+  assert.deepEqual(moveTargets(vid('y', 'during'), [], []), ['before', 'after'], 'a video is never offered Other Photos');
+  assert.deepEqual(moveTargets(staged('q', { phase: 'other' }), [], []), ['before', 'during', 'after'], 'an Other photo can move back');
+});
+
+test('OTHER PHOTOS in Complete & report: photos go up under "other" with their inclusion choice; a video is never sent there', async () => {
+  const { deps, calls } = fakeDeps();
+  const items = [staged('drone', { phase: 'other' }), staged('issue', { phase: 'other', include: false }), vid('stray', 'other' as StagedMedia['phase'])];
+  const final = await uploadStagedMedia(items, TARGET, deps, noop);
+  assert.deepEqual(calls, [
+    'addPhoto drone.jpg other included=true report=r-1 visit=visit-1',
+    'addPhoto issue.jpg other included=false report=r-1 visit=visit-1',
+  ], 'no addVideo call for a video in Other Photos (not reachable from the screen, refused here as well as by the database)');
+  const stray = final.find((m) => m.id === 'stray')!;
+  assert.equal(stray.status, 'failed');
+  assert.match(stray.error ?? '', /Videos can only be in Before, During or After/);
+  assert.equal(stagedVideoProblem([vid('v', 'before')], []), null, 'video limits unchanged');
+});
+
+test('OTHER PHOTOS section in Complete & report: "+ Photos" only - no "+ Video", and its count mentions photos only', () => {
+  const props = { existingVideoCount: 0, pickError: null, moveTargets: () => [], onPickPhotos: noop, onPickVideo: noop, onRemove: noop, onToggleInclude: noop, onMove: noop };
+  const html = renderToStaticMarkup(<OfficeReportMedia items={[staged('o', { phase: 'other', previewUrl: 'blob:o' })]} editable {...props} />);
+  const start = html.indexOf('data-testid="media-phase-other"');
+  assert.ok(start > html.indexOf('data-testid="media-phase-after"'), 'Other Photos comes after After');
+  const block = html.slice(start, html.indexOf('Optional. Everything is shown'));
+  assert.match(block, /Other Photos/);
+  assert.match(block, /1 photo/);
+  assert.doesNotMatch(block, /video/i, 'no video count or button');
+  assert.match(block, /aria-label="Add photos to the Other Photos section"/);
+  assert.match(block, /aria-label="Include other photo in the client report"/);
+  for (const p of ['before', 'during', 'after']) {
+    const b = html.slice(html.indexOf(`data-testid="media-phase-${p}"`));
+    assert.match(b.slice(0, b.indexOf('data-testid="media-phase-', 10)), /\+ Video/, `${p} still takes videos`);
+  }
 });
 
 test('MEDIA SECTION: before saving each file has its preview, Remove, Include for client and Move to; after saving only failed ones can change', () => {

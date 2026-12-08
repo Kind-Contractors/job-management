@@ -223,3 +223,34 @@ test('ERRORS become plain sentences', () => {
   assert.match(explainPhotoError(new Error('weird')), /Something went wrong: weird/);
   assert.match(explainPhotoError(undefined), /Something went wrong/);
 });
+
+// ---- Other Photos ------------------------------------------------------------------------------------------------------------------
+test('OTHER PHOTOS: adding uploads under {visit}/other/{uuid} and records phase "other", included by default, with the history saying so', async () => {
+  const photo = await addReportPhoto({ reportId: REPORT, visitId: VISIT, phase: 'other', file: photoFile('drone.jpg'), actor: 'luke@x' });
+  const [upload] = calls(/^POST \/storage\/v1\/object\/visit-photos\//);
+  assert.match(upload.path, new RegExp(`^/storage/v1/object/visit-photos/${VISIT}/other/[0-9a-f-]{36}\\.\\w+$`));
+  const [insert] = calls(/^POST \/rest\/v1\/photos$/);
+  assert.equal(insert.body.phase, 'other');
+  assert.equal(insert.body.include_in_client_report, true);
+  assert.equal(photo.phase, 'other');
+  const [event] = calls(/^POST \/rest\/v1\/activity_events$/);
+  assert.equal(event.body.event_type, 'report_photo_added');
+  assert.equal(event.body.detail, 'other');
+});
+
+test('OTHER PHOTOS: moving into and out of Other Photos writes only the phase, conditionally, and never touches Storage', async () => {
+  await moveReportPhoto({ id: 'p1', phase: 'before' }, 'other', REPORT, 'luke@x');
+  await moveReportPhoto({ id: 'p1', phase: 'other' }, 'after', REPORT, 'luke@x');
+  const patches = calls(/^PATCH \/rest\/v1\/photos$/);
+  assert.deepEqual(patches.map((p) => p.body), [{ phase: 'other' }, { phase: 'after' }]);
+  assert.match(patches[0].search, /phase=eq\.before/);
+  assert.match(patches[1].search, /phase=eq\.other/);
+  assert.equal(calls(/storage/).length, 0);
+  assert.deepEqual(calls(/activity_events/).map((e) => e.body.detail), ['before:other', 'other:after']);
+});
+
+test('OTHER PHOTOS: removing works the same as any section (record first, then the file)', async () => {
+  await removeReportPhoto({ id: 'p1', phase: 'other', storagePath: `${VISIT}/other/bbbb.jpg` }, REPORT, 'luke@x');
+  assert.deepEqual(order(), ['DELETE /rest/v1/photos', 'DELETE /storage/v1/object/visit-photos', 'POST /rest/v1/activity_events']);
+  assert.equal(calls(/activity_events/)[0].body.detail, 'other');
+});
