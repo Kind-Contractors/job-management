@@ -1,11 +1,12 @@
 // The "Photos and videos" section of Complete & report (OfficeReportDialog): Before / During / After, each with the photos and videos
-// chosen for it. Presentational only - the dialog owns the list, the checks and the uploading. Same controls as Report review's photo and
+// chosen for it, and below them Other Photos as a separate section (photos only - it has no "+ Video"). Presentational only - the dialog owns the list, the checks and the uploading. Same controls as Report review's photo and
 // video sections (preview, delete, "Include for client", "Move to…"), but for files that are not on the report yet: deleting one just
 // takes it out of the selection, so there is no "are you sure" popup and nothing to undo on the server.
 import { useEffect, useState } from 'react';
-import { REPORT_VIDEO_LIMITS, VIDEO_ACCEPT, formatBytes, formatDuration } from '../../lib/reportVideoRules';
-import { MEDIA_PHASES, MEDIA_PHASE_LABEL, type MediaPhase, type StagedMedia } from '../../lib/officeReportMedia';
+import { REPORT_VIDEO_LIMITS, VIDEO_ACCEPT, formatBytes, formatDuration, isVideoPhase, type VideoPhase } from '../../lib/reportVideoRules';
+import { MEDIA_PHASE_LABEL, type MediaPhase, type StagedMedia } from '../../lib/officeReportMedia';
 import PhotoDeleteButton from '../../technician/PhotoDeleteButton';
+import { OTHER_PHOTO_PHASE, PHOTO_TAG_LABEL, SEQUENCE_PHOTO_PHASES } from '../../lib/photoPhases';
 
 export interface OfficeReportMediaProps {
   items: StagedMedia[];
@@ -17,13 +18,13 @@ export interface OfficeReportMediaProps {
   pickError: { phase: MediaPhase; message: string } | null;
   moveTargets: (item: StagedMedia) => MediaPhase[];
   onPickPhotos: (phase: MediaPhase, files: File[]) => void;
-  onPickVideo: (phase: MediaPhase, file: File) => void;
+  onPickVideo: (phase: VideoPhase, file: File) => void;
   onRemove: (id: string) => void;
   onToggleInclude: (id: string, include: boolean) => void;
   onMove: (id: string, phase: MediaPhase) => void;
 }
 
-const kindLabel = (m: StagedMedia) => `${MEDIA_PHASE_LABEL[m.phase].toLowerCase()} ${m.kind}`;
+const kindLabel = (m: StagedMedia) => `${PHOTO_TAG_LABEL[m.phase].toLowerCase()} ${m.kind}`;
 
 function StatusLine({ item }: { item: StagedMedia }) {
   if (item.status === 'checking') return <div className="text-[10px] text-neutral-500">Checking…</div>;
@@ -137,43 +138,24 @@ function MediaTile({ item, editable, targets, onRemove, onToggleInclude, onMove 
 }
 
 export default function OfficeReportMedia(p: OfficeReportMediaProps) {
-  const videoTotal = p.existingVideoCount + p.items.filter((m) => m.kind === 'video').length;
-  return (
-    <div className="flex flex-col gap-2" data-testid="office-report-media">
-      {p.existingVideoCount > 0 && (
-        <div className="text-[11px] text-neutral-600">
-          This visit already has {p.existingVideoCount} video{p.existingVideoCount === 1 ? '' : 's'}; they stay on it and count towards the limits.
-        </div>
-      )}
-      <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-3">
-        {MEDIA_PHASES.map((phase) => {
-          const here = p.items.filter((m) => m.phase === phase);
-          const photos = here.filter((m) => m.kind === 'photo');
-          const videos = here.filter((m) => m.kind === 'video');
-          return (
-            <div key={phase} className="flex min-w-0 flex-col gap-1.5 border border-neutral-200 p-2" data-testid={`media-phase-${phase}`}>
-              <div className="font-heading text-[10px] font-semibold tracking-[0.1em] text-neutral-600 uppercase">
-                {MEDIA_PHASE_LABEL[phase]}
-                <span className="ml-1 font-normal tracking-normal normal-case text-neutral-500">
-                  · {photos.length} photo{photos.length === 1 ? '' : 's'} · {videos.length} video{videos.length === 1 ? '' : 's'}
-                </span>
-              </div>
-              {photos.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {photos.map((m) => (
-                    <MediaTile
-                      key={m.id}
-                      item={m}
-                      editable={p.editable}
-                      targets={p.moveTargets(m)}
-                      onRemove={() => p.onRemove(m.id)}
-                      onToggleInclude={(v) => p.onToggleInclude(m.id, v)}
-                      onMove={(to) => p.onMove(m.id, to)}
-                    />
-                  ))}
-                </div>
-              )}
-              {videos.map((m) => (
+  /** One section: its chosen photos (and videos, except in Other Photos) with their controls, and its add buttons. */
+  const renderSection = (phase: MediaPhase) => {
+      const here = p.items.filter((m) => m.phase === phase);
+      const photos = here.filter((m) => m.kind === 'photo');
+      const videos = here.filter((m) => m.kind === 'video');
+      const takesVideos = isVideoPhase(phase);
+      return (
+        <div key={phase} className="flex min-w-0 flex-col gap-1.5 border border-neutral-200 p-2" data-testid={`media-phase-${phase}`}>
+          <div className="font-heading text-[10px] font-semibold tracking-[0.1em] text-neutral-600 uppercase">
+            {MEDIA_PHASE_LABEL[phase]}
+            <span className="ml-1 font-normal tracking-normal normal-case text-neutral-500">
+              · {photos.length} photo{photos.length === 1 ? '' : 's'}
+              {takesVideos && ` · ${videos.length} video${videos.length === 1 ? '' : 's'}`}
+            </span>
+          </div>
+          {photos.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {photos.map((m) => (
                 <MediaTile
                   key={m.id}
                   item={m}
@@ -184,51 +166,77 @@ export default function OfficeReportMedia(p: OfficeReportMediaProps) {
                   onMove={(to) => p.onMove(m.id, to)}
                 />
               ))}
-              {here.length === 0 && <div className="text-[11px] text-neutral-400">None</div>}
-              {p.pickError?.phase === phase && (
-                <div role="alert" className="text-[11px] text-missed-fg">
-                  {p.pickError.message}
-                </div>
-              )}
-              {p.editable && (
-                <div className="flex flex-wrap gap-1.5">
-                  <label className="w-fit cursor-pointer border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-100 focus-within:border-teal">
-                    + Photos
-                    <input
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      className="sr-only"
-                      aria-label={`Add photos to the ${MEDIA_PHASE_LABEL[phase]} section`}
-                      onChange={(e) => {
-                        const files = Array.from(e.target.files ?? []);
-                        e.target.value = ''; // picking the same file again must still fire a change
-                        if (files.length) p.onPickPhotos(phase, files);
-                      }}
-                    />
-                  </label>
-                  <label className="w-fit cursor-pointer border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-100 focus-within:border-teal">
-                    + Video
-                    <input
-                      type="file"
-                      accept={VIDEO_ACCEPT}
-                      className="sr-only"
-                      aria-label={`Add a video to the ${MEDIA_PHASE_LABEL[phase]} section`}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = '';
-                        if (file) p.onPickVideo(phase, file);
-                      }}
-                    />
-                  </label>
-                </div>
+            </div>
+          )}
+          {videos.map((m) => (
+            <MediaTile
+              key={m.id}
+              item={m}
+              editable={p.editable}
+              targets={p.moveTargets(m)}
+              onRemove={() => p.onRemove(m.id)}
+              onToggleInclude={(v) => p.onToggleInclude(m.id, v)}
+              onMove={(to) => p.onMove(m.id, to)}
+            />
+          ))}
+          {here.length === 0 && <div className="text-[11px] text-neutral-400">None</div>}
+          {p.pickError?.phase === phase && (
+            <div role="alert" className="text-[11px] text-missed-fg">
+              {p.pickError.message}
+            </div>
+          )}
+          {p.editable && (
+            <div className="flex flex-wrap gap-1.5">
+              <label className="w-fit cursor-pointer border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-100 focus-within:border-teal">
+                + Photos
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="sr-only"
+                  aria-label={`Add photos to the ${MEDIA_PHASE_LABEL[phase]} section`}
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? []);
+                    e.target.value = ''; // picking the same file again must still fire a change
+                    if (files.length) p.onPickPhotos(phase, files);
+                  }}
+                />
+              </label>
+              {takesVideos && (
+                <label className="w-fit cursor-pointer border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-100 focus-within:border-teal">
+                  + Video
+                  <input
+                    type="file"
+                    accept={VIDEO_ACCEPT}
+                    className="sr-only"
+                    aria-label={`Add a video to the ${MEDIA_PHASE_LABEL[phase]} section`}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file) p.onPickVideo(phase, file);
+                    }}
+                  />
+                </label>
               )}
             </div>
-          );
-        })}
-      </div>
+          )}
+        </div>
+      );
+  };
+
+  const videoTotal = p.existingVideoCount + p.items.filter((m) => m.kind === 'video').length;
+  return (
+    <div className="flex flex-col gap-2" data-testid="office-report-media">
+      {p.existingVideoCount > 0 && (
+        <div className="text-[11px] text-neutral-600">
+          This visit already has {p.existingVideoCount} video{p.existingVideoCount === 1 ? '' : 's'}; they stay on it and count towards the limits.
+        </div>
+      )}
+      {/* Before / During / After together; Other Photos (photos only) is a separate section below them. */}
+      <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-3">{SEQUENCE_PHOTO_PHASES.map(renderSection)}</div>
+      {renderSection(OTHER_PHOTO_PHASE)}
       <div className="text-[10.5px] text-neutral-500">
-        Optional. Everything is shown to the client unless you untick it. Videos: MP4, MOV or WebM · up to {formatBytes(REPORT_VIDEO_LIMITS.maxBytes)} and{' '}
+        Optional. Everything is shown to the client unless you untick it. Other Photos is for photos only. Videos: MP4, MOV or WebM · up to {formatBytes(REPORT_VIDEO_LIMITS.maxBytes)} and{' '}
         {formatDuration(REPORT_VIDEO_LIMITS.maxSeconds)} each · {REPORT_VIDEO_LIMITS.maxPerPhase} per section, {REPORT_VIDEO_LIMITS.maxPerVisit} per report ({videoTotal} now).
         Files are added when you complete the report.
       </div>

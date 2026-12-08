@@ -21,6 +21,7 @@ import Breadcrumbs from '../components/shell/Breadcrumbs';
 import ScrollableList from '../components/shared/ScrollableList';
 import { ACCOUNTS_ONLY_BADGE, MAIN_CONTACT_BADGE } from '../components/contacts/contactBadgeStyles';
 import { HISTORY_EVENT_LABEL, historyEventDetail } from '../lib/historyEventLabels';
+import { OTHER_PHOTO_PHASE, PHOTO_SECTION_LABEL, SEQUENCE_PHOTO_PHASES, type PhotoPhase } from '../lib/photoPhases';
 
 type Tab = 'site' | 'contacts' | 'history';
 
@@ -36,7 +37,6 @@ function money(n: number): string {
 }
 
 
-const PHOTO_PHASE_LABEL = { before: 'Before', during: 'During', after: 'After' } as const;
 
 export default function BuildingFilePage() {
   const { buildingId } = useParams<{ buildingId: string }>();
@@ -186,6 +186,34 @@ export default function BuildingFilePage() {
         ['Access notes', building.access.accessNotes],
       ]
     : [];
+
+  /** One section of a visit's photos in the photo history (nothing when the section has none). */
+  const renderHistoryPhase = (reportPhotos: { id: string; phase: PhotoPhase }[], phase: PhotoPhase) => {
+    const phasePhotos = reportPhotos.filter((p) => p.phase === phase);
+    if (phasePhotos.length === 0) return null;
+    return (
+      <div key={phase}>
+        <div className="mb-1 font-heading text-[9.5px] font-semibold tracking-[0.1em] text-neutral-500 uppercase">
+          {PHOTO_SECTION_LABEL[phase]} ({phasePhotos.length})
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {phasePhotos.map((p) =>
+            photoUrls[p.id] ? (
+              <a key={p.id} href={photoUrls[p.id]} target="_blank" rel="noreferrer">
+                <img
+                  src={photoUrls[p.id]}
+                  alt=""
+                  className="h-20 w-20 border border-neutral-300 object-cover"
+                />
+              </a>
+            ) : (
+              <div key={p.id} className="h-20 w-20 animate-shimmer border border-neutral-300 bg-neutral-200" />
+            ),
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="flex min-h-0 flex-1">
@@ -621,33 +649,12 @@ export default function BuildingFilePage() {
                             Visit {g.scheduledDate ? new Date(g.scheduledDate).toLocaleDateString('en-GB') : 'date unknown'}
                           </div>
                           <div className="grid grid-cols-3 gap-3">
-                            {(['before', 'during', 'after'] as const).map((phase) => {
-                              const phasePhotos = g.photos.filter((p) => p.phase === phase);
-                              if (phasePhotos.length === 0) return null;
-                              return (
-                                <div key={phase}>
-                                  <div className="mb-1 font-heading text-[9.5px] font-semibold tracking-[0.1em] text-neutral-500 uppercase">
-                                    {PHOTO_PHASE_LABEL[phase]} ({phasePhotos.length})
-                                  </div>
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {phasePhotos.map((p) =>
-                                      photoUrls[p.id] ? (
-                                        <a key={p.id} href={photoUrls[p.id]} target="_blank" rel="noreferrer">
-                                          <img
-                                            src={photoUrls[p.id]}
-                                            alt=""
-                                            className="h-20 w-20 border border-neutral-300 object-cover"
-                                          />
-                                        </a>
-                                      ) : (
-                                        <div key={p.id} className="h-20 w-20 animate-shimmer border border-neutral-300 bg-neutral-200" />
-                                      ),
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
+                            {SEQUENCE_PHOTO_PHASES.map((phase) => renderHistoryPhase(g.photos, phase))}
                           </div>
+                          {/* Other Photos: a separate section below Before / During / After. */}
+                          {g.photos.some((p) => p.phase === OTHER_PHOTO_PHASE) && (
+                            <div className="mt-2 border-t border-divider pt-2">{renderHistoryPhase(g.photos, OTHER_PHOTO_PHASE)}</div>
+                          )}
                         </div>
                       ))}
                     </div>

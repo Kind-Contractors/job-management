@@ -1,5 +1,5 @@
-// Photos in Report review: one column per section (Before / During / After), each with its photos and an "Add photo" button - the
-// same layout and rules as videos (ReportVideos.tsx).
+// Photos in Report review: Before / During / After side by side, then Other Photos as a separate section below - each with its
+// photos and an "Add photo" button - the same rules as videos (ReportVideos.tsx), which keep their own three sections (Other Photos is for photos only).
 //
 // What a manager can do here:
 //   * add photos (several at once; each is shrunk to 1600 px like a technician's) - not on a Completed report;
@@ -13,9 +13,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { listPhotosForReport, signReportPhotoUrls, updatePhotoClientInclusion, type ReportPhoto } from '../../repository/reportsRepository';
 import { addReportPhoto, checkPhotoFile, explainPhotoError, moveReportPhoto, removeReportPhoto } from '../../repository/reportPhotosRepository';
 import PhotoDeleteButton from '../../technician/PhotoDeleteButton';
-
-const PHASES = ['before', 'during', 'after'] as const;
-const PHASE_LABEL: Record<ReportPhoto['phase'], string> = { before: 'Before', during: 'During', after: 'After' };
+import { OTHER_PHOTO_PHASE, PHOTO_PHASES, PHOTO_SECTION_LABEL, PHOTO_TAG_LABEL, SEQUENCE_PHOTO_PHASES, type PhotoPhase } from '../../lib/photoPhases';
 
 export interface ReportPhotosViewProps {
   photos: ReportPhoto[];
@@ -42,6 +40,120 @@ export interface ReportPhotosViewProps {
 }
 
 export function ReportPhotosView(p: ReportPhotosViewProps) {
+  /** One photo section: its photos (view, include for client, move, delete) and its own "+ Add photo". */
+  const renderSection = (phase: PhotoPhase) => {
+    const phasePhotos = p.photos.filter((x) => x.phase === phase);
+    const addingHere = p.adding?.phase === phase;
+    return (
+      <div key={phase} className="flex min-w-0 flex-col gap-1.5" data-testid={`photo-phase-${phase}`}>
+        <div
+          className={
+            phase === OTHER_PHOTO_PHASE
+              ? 'font-heading text-[10.5px] font-semibold tracking-[0.09em] text-neutral-700 uppercase'
+              : 'font-heading text-[9.5px] font-semibold tracking-[0.1em] text-neutral-500 uppercase'
+          }
+        >
+          {PHOTO_SECTION_LABEL[phase]} ({phasePhotos.length})
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {phasePhotos.map((photo) => (
+            <div key={photo.id} className="flex w-20 flex-col gap-0.5" data-testid="report-photo">
+              <div className="relative h-20 w-20">
+                {p.urls[photo.id] ? (
+                  <a href={p.urls[photo.id]} target="_blank" rel="noreferrer">
+                    <img
+                      src={p.urls[photo.id]}
+                      alt=""
+                      className={`h-20 w-20 border object-cover ${photo.includeInClientReport ? 'border-neutral-300' : 'border-neutral-300 opacity-40'}`}
+                    />
+                  </a>
+                ) : (
+                  <div className="h-20 w-20 animate-shimmer border border-neutral-300 bg-neutral-200" />
+                )}
+                {!p.completed && (
+                  <PhotoDeleteButton
+                    needsConfirm
+                    ariaLabel={`Delete ${PHOTO_TAG_LABEL[phase].toLowerCase()} photo`}
+                    onDelete={() => p.onDelete(photo)}
+                    onError={(message) => p.onDeleteError(photo, message)}
+                  />
+                )}
+              </div>
+              <label className={`flex items-center gap-1 text-[10px] ${p.completed ? 'cursor-not-allowed text-neutral-400' : 'cursor-pointer text-neutral-600'}`}>
+                <input
+                  type="checkbox"
+                  checked={photo.includeInClientReport}
+                  disabled={p.completed || p.includePendingId === photo.id}
+                  onChange={(e) => p.onToggleInclude(photo, e.target.checked)}
+                  aria-label={`Include ${PHOTO_TAG_LABEL[phase].toLowerCase()} photo in the client report`}
+                  className="accent-teal"
+                />
+                Include for client
+              </label>
+              {!p.completed && (
+                <label className="flex items-center gap-1 text-[10px] text-neutral-600">
+                  <span className="sr-only">Move {PHOTO_TAG_LABEL[phase].toLowerCase()} photo to another section</span>
+                  {/* A plain select: compact, and it opens as the native picker on a phone. */}
+                  <select
+                    value=""
+                    disabled={p.movePendingId === photo.id}
+                    onChange={(e) => {
+                      const to = e.target.value as ReportPhoto['phase'] | '';
+                      e.target.value = '';
+                      if (to) p.onMove(photo, to);
+                    }}
+                    aria-label={`Move ${PHOTO_TAG_LABEL[phase].toLowerCase()} photo to another section`}
+                    className="w-full cursor-pointer border border-neutral-300 bg-white px-1 py-0.5 text-[10px] text-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <option value="">{p.movePendingId === photo.id ? 'Moving…' : 'Move to…'}</option>
+                    {PHOTO_PHASES.filter((other) => other !== phase).map((other) => (
+                      <option key={other} value={other}>
+                        {PHOTO_SECTION_LABEL[other]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {p.rowError?.id === photo.id && (
+                <div role="alert" className="text-[10px] leading-snug text-missed-fg">
+                  {p.rowError.message}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+        {phasePhotos.length === 0 && !addingHere && <div className="text-[11px] text-neutral-400">None</div>}
+        {addingHere && (
+          <div role="status" className="text-[11px] text-neutral-600">
+            Adding photo {Math.min(p.adding!.done + 1, p.adding!.total)} of {p.adding!.total}…
+          </div>
+        )}
+        {p.phaseError?.phase === phase && (
+          <div role="alert" className="text-[11px] text-missed-fg">
+            {p.phaseError.message}
+          </div>
+        )}
+        <input
+          ref={(el) => p.inputRef(phase, el)}
+          type="file"
+          accept="image/*"
+          multiple
+          className="hidden"
+          aria-label={`Choose photos for the ${PHOTO_SECTION_LABEL[phase]} section`}
+          onChange={(e) => p.onPick(phase, e.target.files)}
+        />
+        <button
+          onClick={() => p.onAddClick(phase)}
+          disabled={p.completed || p.adding !== null}
+          title={p.completed ? 'This report is Completed' : p.adding ? 'Another upload is in progress' : undefined}
+          className="w-fit cursor-pointer border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          + Add photo
+        </button>
+      </div>
+    );
+  };
+
   return (
     <div className="flex flex-col gap-2" data-testid="report-photos">
       {p.completed && (
@@ -54,114 +166,10 @@ export function ReportPhotosView(p: ReportPhotosViewProps) {
           {p.notice}
         </div>
       )}
-      <div className="grid grid-cols-3 items-start gap-3">
-        {PHASES.map((phase) => {
-          const phasePhotos = p.photos.filter((x) => x.phase === phase);
-          const addingHere = p.adding?.phase === phase;
-          return (
-            <div key={phase} className="flex min-w-0 flex-col gap-1.5" data-testid={`photo-phase-${phase}`}>
-              <div className="font-heading text-[9.5px] font-semibold tracking-[0.1em] text-neutral-500 uppercase">
-                {PHASE_LABEL[phase]} ({phasePhotos.length})
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {phasePhotos.map((photo) => (
-                  <div key={photo.id} className="flex w-20 flex-col gap-0.5" data-testid="report-photo">
-                    <div className="relative h-20 w-20">
-                      {p.urls[photo.id] ? (
-                        <a href={p.urls[photo.id]} target="_blank" rel="noreferrer">
-                          <img
-                            src={p.urls[photo.id]}
-                            alt=""
-                            className={`h-20 w-20 border object-cover ${photo.includeInClientReport ? 'border-neutral-300' : 'border-neutral-300 opacity-40'}`}
-                          />
-                        </a>
-                      ) : (
-                        <div className="h-20 w-20 animate-shimmer border border-neutral-300 bg-neutral-200" />
-                      )}
-                      {!p.completed && (
-                        <PhotoDeleteButton
-                          needsConfirm
-                          ariaLabel={`Delete ${PHASE_LABEL[phase].toLowerCase()} photo`}
-                          onDelete={() => p.onDelete(photo)}
-                          onError={(message) => p.onDeleteError(photo, message)}
-                        />
-                      )}
-                    </div>
-                    <label className={`flex items-center gap-1 text-[10px] ${p.completed ? 'cursor-not-allowed text-neutral-400' : 'cursor-pointer text-neutral-600'}`}>
-                      <input
-                        type="checkbox"
-                        checked={photo.includeInClientReport}
-                        disabled={p.completed || p.includePendingId === photo.id}
-                        onChange={(e) => p.onToggleInclude(photo, e.target.checked)}
-                        aria-label={`Include ${PHASE_LABEL[phase].toLowerCase()} photo in the client report`}
-                        className="accent-teal"
-                      />
-                      Include for client
-                    </label>
-                    {!p.completed && (
-                      <label className="flex items-center gap-1 text-[10px] text-neutral-600">
-                        <span className="sr-only">Move {PHASE_LABEL[phase].toLowerCase()} photo to another section</span>
-                        {/* A plain select: compact, and it opens as the native picker on a phone. */}
-                        <select
-                          value=""
-                          disabled={p.movePendingId === photo.id}
-                          onChange={(e) => {
-                            const to = e.target.value as ReportPhoto['phase'] | '';
-                            e.target.value = '';
-                            if (to) p.onMove(photo, to);
-                          }}
-                          aria-label={`Move ${PHASE_LABEL[phase].toLowerCase()} photo to another section`}
-                          className="w-full cursor-pointer border border-neutral-300 bg-white px-1 py-0.5 text-[10px] text-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          <option value="">{p.movePendingId === photo.id ? 'Moving…' : 'Move to…'}</option>
-                          {PHASES.filter((other) => other !== phase).map((other) => (
-                            <option key={other} value={other}>
-                              {PHASE_LABEL[other]}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-                    {p.rowError?.id === photo.id && (
-                      <div role="alert" className="text-[10px] leading-snug text-missed-fg">
-                        {p.rowError.message}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-              {phasePhotos.length === 0 && !addingHere && <div className="text-[11px] text-neutral-400">None</div>}
-              {addingHere && (
-                <div role="status" className="text-[11px] text-neutral-600">
-                  Adding photo {Math.min(p.adding!.done + 1, p.adding!.total)} of {p.adding!.total}…
-                </div>
-              )}
-              {p.phaseError?.phase === phase && (
-                <div role="alert" className="text-[11px] text-missed-fg">
-                  {p.phaseError.message}
-                </div>
-              )}
-              <input
-                ref={(el) => p.inputRef(phase, el)}
-                type="file"
-                accept="image/*"
-                multiple
-                className="hidden"
-                aria-label={`Choose photos for the ${PHASE_LABEL[phase]} section`}
-                onChange={(e) => p.onPick(phase, e.target.files)}
-              />
-              <button
-                onClick={() => p.onAddClick(phase)}
-                disabled={p.completed || p.adding !== null}
-                title={p.completed ? 'This report is Completed' : p.adding ? 'Another upload is in progress' : undefined}
-                className="w-fit cursor-pointer border border-neutral-300 px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                + Add photo
-              </button>
-            </div>
-          );
-        })}
-      </div>
+      {/* Before / During / After together, as always. */}
+      <div className="grid grid-cols-3 items-start gap-3">{SEQUENCE_PHOTO_PHASES.map(renderSection)}</div>
+      {/* Other Photos: a section of its own (drone shots, issues to show the client...). Photos only - videos never go here. */}
+      <div className="border-t border-divider pt-2">{renderSection(OTHER_PHOTO_PHASE)}</div>
       <div className="text-[10.5px] text-neutral-500">Photos are shown to the client unless you untick them. “Move to” puts a photo in a different section. Deleting a photo removes it permanently.</div>
     </div>
   );
@@ -184,7 +192,7 @@ export default function ReportPhotos({ reportId, visitId, completed, actor }: Re
   const [includePendingId, setIncludePendingId] = useState<string | null>(null);
   const [movePendingId, setMovePendingId] = useState<string | null>(null);
   const moving = useRef(new Set<string>());
-  const inputs = useRef<Record<ReportPhoto['phase'], HTMLInputElement | null>>({ before: null, during: null, after: null });
+  const inputs = useRef<Record<ReportPhoto['phase'], HTMLInputElement | null>>({ before: null, during: null, after: null, other: null });
   const busy = useRef(false);
 
   const { data: photos = [] } = useQuery({ queryKey: ['reportPhotos', reportId], queryFn: () => listPhotosForReport(reportId) });

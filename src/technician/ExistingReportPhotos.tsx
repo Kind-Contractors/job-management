@@ -6,13 +6,11 @@ import {
   listMyReportPhotos,
   removePhotoObject,
   signPhotoUrls,
-  type PhotoPhase,
   type TechnicianOwnPhoto,
 } from './api';
 import { technicianKeys } from './queryKeys';
 import PhotoDeleteButton from './PhotoDeleteButton';
-
-const PHASE_LABEL: Record<PhotoPhase, string> = { before: 'Before', during: 'During', after: 'After' };
+import { PHOTO_TAG_LABEL as PHASE_LABEL } from '../lib/photoPhases';
 
 interface ExistingReportPhotosProps {
   userId: string;

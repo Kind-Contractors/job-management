@@ -26,6 +26,7 @@
 import { supabase } from '../lib/supabaseClient';
 import { normalizeTime } from '../lib/timeRange';
 import type { ServerReportForDraft } from './offline/draftReconciliation';
+import type { PhotoPhase } from '../lib/photoPhases';
 
 /**
  * Thrown by submitReport()/resubmitReport() only — preserves the
@@ -474,7 +475,8 @@ export async function listNeedsCorrection(): Promise<TechnicianCorrectionSummary
   }));
 }
 
-export type PhotoPhase = 'before' | 'during' | 'after';
+/** Before / During / After / Other Photos - the shared photo sections (src/lib/photoPhases.ts). */
+export type { PhotoPhase } from '../lib/photoPhases';
 
 export interface UploadedPhoto {
   storagePath: string;

@@ -6,6 +6,7 @@
 // re-implementing them — this repository only ever sends a well-formed
 // request; the DB is still the final authority.
 
+import type { PhotoPhase } from '../lib/photoPhases';
 import type { ReportDetail, ReportReviewStatus } from '../domain/types';
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabaseClient';
@@ -126,7 +127,8 @@ export async function getReport(reportId: string): Promise<ReportDetail> {
 
 export interface ReportPhoto {
   id: string;
-  phase: 'before' | 'during' | 'after';
+  /** Before / During / After / Other Photos - see photoPhases.ts. */
+  phase: PhotoPhase;
   storagePath: string;
   uploadStatus: 'pending' | 'uploaded' | 'failed';
   /** Whether this photo is included in the client-facing report (ReadyForClientPage.tsx) — never affects technician-facing review. Defaults true; see the `photos_client_report_inclusion` migration. */

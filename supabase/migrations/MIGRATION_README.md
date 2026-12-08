@@ -175,6 +175,28 @@ Current scripts:
   the app's Device compatibility check page, link and route first. Retention: checks older
   than 30 days are deleted on every submission; to clear them by hand:
   `delete from public.waste_device_checks where received_at < now() - interval '30 days';`
+- **`20261207100100_technician_submit_other_photos.rollback.sql`** - undoes
+  `20261207100100_technician_submit_other_photos.sql` (technicians may submit photos in the
+  Other Photos section). Refuses while any photo is in Other Photos (real report photos:
+  nothing moves or deletes them - decide what to do with them first), and refuses unless
+  both functions are still exactly what the migration installed on DEV (fingerprints
+  `4aa6433c...` / `8ab6b3c3...` - the SQL editor pasted the migration with CRLF line
+  endings). Otherwise restores `technician_submit_report` and `technician_resubmit_report`
+  verbatim with any CR removed, and undoes everything unless both are back at exactly
+  `115a2db7...` / `04471d9a...`. Take the Other Photos frontend away first. Tested on a
+  local scratch PostgreSQL 17.6 (never run against DEV). DEV only.
+- **`20261207100100_technician_submit_other_photos.production.rollback.sql`** - the same undo
+  for **production** (applied there 2026-12-08, see `docs/other-photos-production-release/`).
+  Refuses while any photo is in Other Photos and unless the installed functions are the
+  migration-2 text (compared with CR removed); restores production's exact original
+  definitions from base64 and refuses, undoing everything, unless they are back at
+  `115a2db7...` / `04471d9a...`.
+- **`20261207100000_photo_phase_other.rollback.sql`** - does nothing but stop with an
+  explanation: `20261207100000_photo_phase_other.sql` is permanent. PostgreSQL cannot remove
+  an enum value, so `'other'` stays in `photo_phase`, and `report_videos_phase_allowed` must
+  stay with it (it is what keeps videos out of `'other'`). Undo the visible change with the
+  frontend and the `20261207100100` rollback instead; removing the value would be a separate,
+  planned piece of work (described in the file).
 
 ## Known outstanding gap (not resolved by this reconciliation)
 

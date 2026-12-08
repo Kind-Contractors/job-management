@@ -10,7 +10,7 @@ import {
 } from '../../repository/officeReportsRepository';
 import { addReportPhoto, checkPhotoFile, explainPhotoError } from '../../repository/reportPhotosRepository';
 import { listVideosForVisit, uploadReportVideo } from '../../repository/reportVideosRepository';
-import { checkVideoDuration, explainVideoError } from '../../lib/reportVideoRules';
+import { checkVideoDuration, explainVideoError, type VideoPhase } from '../../lib/reportVideoRules';
 import { readVideoMetadata } from '../../lib/videoMetadata';
 import {
   checkStagedVideo,
@@ -280,7 +280,7 @@ export default function OfficeReportDialog({
     ]);
   };
 
-  const onPickVideo = async (phase: MediaPhase, file: File) => {
+  const onPickVideo = async (phase: VideoPhase, file: File) => {
     setPickError(null);
     const check = checkStagedVideo(file, phase, itemsRef.current, existingVideos);
     if (!check.ok) {

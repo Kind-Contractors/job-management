@@ -18,16 +18,14 @@ import type { PendingPhoto } from './offline/db';
 import { technicianKeys, useTechnicianUserId } from './queryKeys';
 import ExistingReportPhotos from './ExistingReportPhotos';
 import PhotoDeleteButton from './PhotoDeleteButton';
+import { OTHER_PHOTO_PHASE, PHOTO_SECTION_LABEL, PHOTO_TAG_LABEL, SEQUENCE_PHOTO_PHASES } from '../lib/photoPhases';
 import TechnicianVideos from './TechnicianVideos';
 
 /** See JobFilePage.tsx's identical constant — same query key, same value, so the two screens never disagree about how long this visit stays fresh-enough-to-skip-a-refetch. */
 const VISIT_DETAIL_STALE_TIME_MS = 5 * 60 * 1000;
 
-const PHASES: { key: PhotoPhase; label: string }[] = [
-  { key: 'before', label: 'Before' },
-  { key: 'during', label: 'During' },
-  { key: 'after', label: 'After' },
-];
+/** Before / During / After, shown together in Photos. Other Photos (anything outside that sequence) has its own section below. */
+const SEQUENCE_PHASES: { key: PhotoPhase; label: string }[] = SEQUENCE_PHOTO_PHASES.map((key) => ({ key, label: PHOTO_SECTION_LABEL[key] }));
 
 const ISSUE_CHIPS = ['Lighting fault', 'Fly-tipping', 'No access'];
 
@@ -119,7 +117,7 @@ export default function JobReportPage() {
   const [issues, setIssues] = useState<string | null>(null);
   const [specMet, setSpecMet] = useState(true);
   const [isCompleting, setIsCompleting] = useState(false);
-  const fileInputRefs = useRef<Record<PhotoPhase, HTMLInputElement | null>>({ before: null, during: null, after: null });
+  const fileInputRefs = useRef<Record<PhotoPhase, HTMLInputElement | null>>({ before: null, during: null, after: null, other: null });
   const previewUrlsRef = useRef<Map<string, string>>(new Map());
   const workCarriedOutRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -294,6 +292,68 @@ export default function JobReportPage() {
   // Photos that ultimately failed, with the engine's recorded reason and size — shown under the grid so the actual cause isn't hidden in a tooltip.
   const failedPhotos = photos.filter((p) => p.status === 'failed' && p.lastError);
 
+  /** One photo section on the phone: its photos (preview, upload state, delete) and its own "+ Add". */
+  const renderPhotoPhase = (key: PhotoPhase, label: string, showLabel = true) => {
+    const phasePhotos = photos.filter((p) => p.phase === key);
+    return (
+      <div key={key}>
+        {showLabel && (
+          <div className="mb-1 font-heading text-[9.5px] font-semibold tracking-[0.1em] text-neutral-500 uppercase">
+            {label} ({phasePhotos.length})
+          </div>
+        )}
+        <div className="flex flex-wrap gap-1.5">
+          {phasePhotos.map((p) => {
+            const display = photoDisplay(p, online);
+            return (
+              <div key={p.id} className="relative flex flex-col items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => display.retryable && void retryPhoto(p)}
+                  title={p.lastError ?? display.label}
+                  className={`h-14 w-14 flex-none border object-cover ${display.retryable ? 'cursor-pointer' : 'cursor-default'} ${display.style}`}
+                  style={{ backgroundImage: `url(${previewUrlFor(p)})`, backgroundSize: 'cover', backgroundPosition: 'center' }}
+                />
+                <span className={`text-center text-[8.5px] leading-tight ${display.style.split(' ')[1]}`}>{display.label}</span>
+                <PhotoDeleteButton
+                  needsConfirm={p.status === 'uploaded'}
+                  disabled={isCompleting}
+                  ariaLabel={`Delete ${PHOTO_TAG_LABEL[key].toLowerCase()} photo`}
+                  onDelete={async () => {
+                    setPhotoError(null);
+                    await removeQueuedPhoto(p);
+                    if (visitId) setPhotos(await getVisitPhotos(visitId));
+                  }}
+                  onError={setPhotoError}
+                />
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => fileInputRefs.current[key]?.click()}
+            className="flex h-14 w-14 flex-none cursor-pointer flex-col items-center justify-center border border-dashed border-neutral-400 text-[10px] text-neutral-500 hover:border-teal hover:text-teal-700"
+          >
+            + Add
+          </button>
+          <input
+            ref={(el) => {
+              fileInputRefs.current[key] = el;
+            }}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={(e) => {
+              void handleFilesSelected(key, e.target.files);
+              e.target.value = '';
+            }}
+          />
+        </div>
+      </div>
+    );
+  };
+
   const photoSection = visit && (
     <div className="border-b border-divider px-4 py-3">
       <div className="mb-1.5 flex items-center justify-between font-heading text-[10px] font-semibold tracking-[0.13em] text-neutral-500 uppercase">
@@ -304,66 +364,7 @@ export default function JobReportPage() {
         </span>
       </div>
       {isResubmitMode && visitId && <ExistingReportPhotos userId={userId} visitId={visitId} disabled={isCompleting} />}
-      <div className="grid grid-cols-3 gap-2">
-        {PHASES.map(({ key, label }) => {
-          const phasePhotos = photos.filter((p) => p.phase === key);
-          return (
-            <div key={key}>
-              <div className="mb-1 font-heading text-[9.5px] font-semibold tracking-[0.1em] text-neutral-500 uppercase">
-                {label} ({phasePhotos.length})
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {phasePhotos.map((p) => {
-                  const display = photoDisplay(p, online);
-                  return (
-                    <div key={p.id} className="relative flex flex-col items-center gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => display.retryable && void retryPhoto(p)}
-                        title={p.lastError ?? display.label}
-                        className={`h-14 w-14 flex-none border object-cover ${display.retryable ? 'cursor-pointer' : 'cursor-default'} ${display.style}`}
-                        style={{ backgroundImage: `url(${previewUrlFor(p)})`, backgroundSize: 'cover', backgroundPosition: 'center' }}
-                      />
-                      <span className={`text-center text-[8.5px] leading-tight ${display.style.split(' ')[1]}`}>{display.label}</span>
-                      <PhotoDeleteButton
-                        needsConfirm={p.status === 'uploaded'}
-                        disabled={isCompleting}
-                        ariaLabel={`Delete ${label.toLowerCase()} photo`}
-                        onDelete={async () => {
-                          setPhotoError(null);
-                          await removeQueuedPhoto(p);
-                          if (visitId) setPhotos(await getVisitPhotos(visitId));
-                        }}
-                        onError={setPhotoError}
-                      />
-                    </div>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => fileInputRefs.current[key]?.click()}
-                  className="flex h-14 w-14 flex-none cursor-pointer flex-col items-center justify-center border border-dashed border-neutral-400 text-[10px] text-neutral-500 hover:border-teal hover:text-teal-700"
-                >
-                  + Add
-                </button>
-                <input
-                  ref={(el) => {
-                    fileInputRefs.current[key] = el;
-                  }}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  hidden
-                  onChange={(e) => {
-                    void handleFilesSelected(key, e.target.files);
-                    e.target.value = '';
-                  }}
-                />
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      <div className="grid grid-cols-3 gap-2">{SEQUENCE_PHASES.map(({ key, label }) => renderPhotoPhase(key, label))}</div>
       {photoError && (
         <div className="mt-2 border border-missed bg-missed/10 p-2 text-[11px] leading-snug text-missed-fg">{photoError}</div>
       )}
@@ -375,7 +376,7 @@ export default function JobReportPage() {
           <ul className="mt-1 list-disc pl-4">
             {failedPhotos.map((p) => (
               <li key={p.id}>
-                {PHASES.find((phase) => phase.key === p.phase)?.label ?? p.phase} photo: {p.lastError}
+                {PHOTO_TAG_LABEL[p.phase] ?? p.phase} photo: {p.lastError}
               </li>
             ))}
           </ul>
@@ -389,6 +390,18 @@ export default function JobReportPage() {
         Photos are saved on this device and upload automatically while the app is open and online. A completed job is sent
         to the office once all of its photos have uploaded.
       </div>
+    </div>
+  );
+
+  // Other Photos: a section of its own below Photos (drone shots, an issue the client should see...). Photos only - no videos.
+  const otherPhotoCount = photos.filter((p) => p.phase === OTHER_PHOTO_PHASE).length;
+  const otherPhotoSection = visit && (
+    <div className="border-b border-divider px-4 py-3" data-testid="tech-other-photos">
+      <div className="mb-1.5 flex items-center justify-between font-heading text-[10px] font-semibold tracking-[0.13em] text-neutral-500 uppercase">
+        {PHOTO_SECTION_LABEL[OTHER_PHOTO_PHASE]}
+        <span className="text-neutral-400 normal-case">{otherPhotoCount} new</span>
+      </div>
+      {renderPhotoPhase(OTHER_PHOTO_PHASE, PHOTO_SECTION_LABEL[OTHER_PHOTO_PHASE], false)}
     </div>
   );
 
@@ -522,6 +535,7 @@ export default function JobReportPage() {
           </div>
 
           {photoSection}
+          {otherPhotoSection}
 
           {/* Optional, and independent of everything below: a video that is waiting, uploading or failed never blocks "Complete job". */}
           {visitId && <TechnicianVideos visitId={visitId} userId={userId} />}
