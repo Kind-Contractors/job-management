@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { WasteEventType, WasteReportDetail, WasteReportMedia } from '../../repository/wasteReportsRepository';
 import { formatDuration } from '../../lib/reportVideoRules';
 import { formatWasteWorkDates } from '../../lib/wasteReportPdf';
+import { describeWasteEdit } from '../../lib/wasteReportEdit';
 
 export const WASTE_EVENT_LABEL: Record<WasteEventType, string> = {
   submitted: 'Submitted',
@@ -9,6 +10,7 @@ export const WASTE_EVENT_LABEL: Record<WasteEventType, string> = {
   unmarked_sent: 'Sent mark removed',
   archived: 'Archived',
   restored: 'Restored from the archive',
+  edited: 'Edited',
 };
 
 const WHEN = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
@@ -29,6 +31,8 @@ interface WasteReportDetailPanelProps {
   onDownloadPdf: () => void;
   onSetSent: (sent: boolean) => void;
   onSetArchived: (archived: boolean) => void;
+  /** Opens the edit form (not offered for an archived report). */
+  onEdit: () => void;
 }
 
 function VideoTile({ video, poster, onPlay }: { video: WasteReportMedia; poster: string | undefined; onPlay: (v: WasteReportMedia) => Promise<string> }) {
@@ -58,8 +62,12 @@ function VideoTile({ video, poster, onPlay }: { video: WasteReportMedia; poster:
   );
 }
 
-/** One waste report: what Jack sent (address, dates, description, Before/After photos and videos), its state, actions and history. */
-export default function WasteReportDetailPanel({ report, urls, urlsLoading, onPlay, busy, error, onViewPdf, onDownloadPdf, onSetSent, onSetArchived }: WasteReportDetailPanelProps) {
+/**
+ * One waste report: what Jack sent (address, dates, description, Before/After photos and videos) as the office has it now, its state,
+ * actions and history. Media the office has hidden is not shown here or in the PDF (each section says how many are hidden; Edit shows
+ * them again).
+ */
+export default function WasteReportDetailPanel({ report, urls, urlsLoading, onPlay, busy, error, onViewPdf, onDownloadPdf, onSetSent, onSetArchived, onEdit }: WasteReportDetailPanelProps) {
   const [zoomed, setZoomed] = useState<WasteReportMedia | null>(null);
   const button = 'cursor-pointer border border-neutral-300 bg-white px-3 py-1.5 text-[12px] text-neutral-700 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-60';
 
@@ -74,6 +82,15 @@ export default function WasteReportDetailPanel({ report, urls, urlsLoading, onPl
           </div>
         </div>
         <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={onEdit}
+            disabled={busy !== null || !!report.archivedAt}
+            title={report.archivedAt ? 'Restore this report before editing it.' : undefined}
+            className={button}
+          >
+            Edit
+          </button>
           <button type="button" onClick={onViewPdf} disabled={busy !== null} className={button}>
             View PDF
           </button>
@@ -104,7 +121,7 @@ export default function WasteReportDetailPanel({ report, urls, urlsLoading, onPl
             {report.archivedAt ? (
               <>
                 <span className="font-semibold text-due-fg">Archived</span>
-                <span className="text-neutral-600"> · {formatWasteWhen(report.archivedAt)} by {report.archivedBy}. Its video links still work.</span>
+                <span className="text-neutral-600"> · {formatWasteWhen(report.archivedAt)} by {report.archivedBy}. Its video links still work. Restore it to edit it.</span>
               </>
             ) : (
               <span className="text-neutral-700">Active</span>
@@ -128,23 +145,27 @@ export default function WasteReportDetailPanel({ report, urls, urlsLoading, onPl
       </section>
 
       {(['before', 'after'] as const).map((phase) => {
-        const photos = report.media.filter((m) => m.phase === phase && m.kind === 'photo');
-        const videos = report.media.filter((m) => m.phase === phase && m.kind === 'video');
+        const shown = report.media.filter((m) => m.phase === phase && !m.hiddenAt);
+        const hidden = report.media.filter((m) => m.phase === phase && m.hiddenAt).length;
+        const photos = shown.filter((m) => m.kind === 'photo');
+        const videos = shown.filter((m) => m.kind === 'video');
         return (
           <section key={phase} data-testid={`waste-detail-${phase}`}>
             <div className={sectionLabel}>
               {phase === 'before' ? 'Before' : 'After'} · {photos.length} photo{photos.length === 1 ? '' : 's'}, {videos.length} video{videos.length === 1 ? '' : 's'}
+              {hidden > 0 && <span className="tracking-normal normal-case"> · {hidden} hidden (not in the PDF)</span>}
             </div>
             {photos.length === 0 && videos.length === 0 && <p className="text-[12.5px] text-neutral-500">Nothing in this section.</p>}
             {photos.length > 0 && (
               <div className="mb-2 grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-2">
                 {photos.map((p) => (
-                  <button key={p.id} type="button" onClick={() => setZoomed(p)} className="aspect-square cursor-zoom-in overflow-hidden border border-neutral-300 bg-neutral-200" aria-label={`Open ${phase} photo`}>
+                  <button key={p.id} type="button" onClick={() => setZoomed(p)} className="relative aspect-square cursor-zoom-in overflow-hidden border border-neutral-300 bg-neutral-200" aria-label={`Open ${phase} photo`}>
                     {urls[p.storagePath] ? (
                       <img src={urls[p.storagePath]} alt={`${phase} photo`} className="h-full w-full object-cover" loading="lazy" />
                     ) : (
                       <span className="text-[11px] text-neutral-500">{urlsLoading ? 'Loading…' : 'Unavailable'}</span>
                     )}
+                    {p.addedBy && <span className="absolute bottom-1 left-1 bg-near-black/70 px-1.5 text-[10px] text-white">Added by the office</span>}
                   </button>
                 ))}
               </div>
@@ -170,6 +191,15 @@ export default function WasteReportDetailPanel({ report, urls, urlsLoading, onPl
                 {' '}
                 · {e.actor} · {formatWasteWhen(e.occurredAt)}
               </span>
+              {e.details && (
+                <ul className="mt-0.5 flex flex-col text-[12px] text-neutral-700" data-testid="waste-history-edit">
+                  {describeWasteEdit(e.details).map((line, i) => (
+                    <li key={i} className="break-words">
+                      {line}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </li>
           ))}
         </ol>

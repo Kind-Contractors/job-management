@@ -1,7 +1,8 @@
 // The waste report PDF: the same drawing as the client service report (clientReportPdf.ts - its own output is unchanged), with the
 // waste report's wording: "Waste removal report", the job address as the title, the work dates in the facts strip, the description as
 // "Work carried out", Before/After photos, and each video as a card with a clickable, secure watch link (issue-waste-video-links).
-// Nothing about Jack's account, the internal ids or the storage paths reaches the PDF.
+// Nothing about Jack's account, the internal ids or the storage paths reaches the PDF. Media the office has HIDDEN is left out of every
+// newly made PDF (it stays stored, and a video link already issued for it keeps working).
 import type { ClientReportModel } from './clientReportModel';
 import { generateClientReportPdf, prepareClientReportPhotos, type PreparedReportPhotos, type ReportPdfLayout } from './clientReportPdf';
 import { prepareClientReportVideos, type PreparedReportVideos } from './clientVideoLinks';
@@ -47,6 +48,11 @@ export function wasteReportLayout(report: Pick<WasteReportDetail, 'startDate' | 
   };
 }
 
+/** What the PDF shows: the report's media that is not hidden, in its order. */
+export function visibleWasteMedia(report: Pick<WasteReportDetail, 'media'>): WasteReportDetail['media'] {
+  return report.media.filter((m) => !m.hiddenAt);
+}
+
 /**
  * The PDF's content, in the client-report model the drawing code reads. `photoUrls` / `thumbUrls` are short-lived signed URLs by storage
  * path. Only client-safe facts: the address, the dates, the description and the media.
@@ -61,10 +67,10 @@ export function buildWasteReportModel(report: WasteReportDetail, photoUrls: Reco
     notes: null,
     issues: null,
     specMet: true,
-    photos: report.media
+    photos: visibleWasteMedia(report)
       .filter((m) => m.kind === 'photo' && photoUrls[m.storagePath])
       .map((m) => ({ id: m.id, phase: m.phase, url: photoUrls[m.storagePath] })),
-    videos: report.media
+    videos: visibleWasteMedia(report)
       .filter((m) => m.kind === 'video')
       .map((m) => ({ id: m.id, phase: m.phase, durationLabel: formatDuration(m.durationSeconds), thumbnailUrl: m.thumbnailPath ? (thumbUrls[m.thumbnailPath] ?? null) : null })),
   };
@@ -97,8 +103,9 @@ export interface PreparedWastePdf {
  * downloaded.
  */
 export async function prepareWasteReportPdf(report: WasteReportDetail, deps: WastePdfDeps): Promise<PreparedWastePdf> {
-  const photoPaths = report.media.filter((m) => m.kind === 'photo').map((m) => m.storagePath);
-  const thumbPaths = report.media.filter((m) => m.kind === 'video' && m.thumbnailPath).map((m) => m.thumbnailPath as string);
+  const shown = visibleWasteMedia(report);
+  const photoPaths = shown.filter((m) => m.kind === 'photo').map((m) => m.storagePath);
+  const thumbPaths = shown.filter((m) => m.kind === 'video' && m.thumbnailPath).map((m) => m.thumbnailPath as string);
   const urls = await deps.signUrls([...photoPaths, ...thumbPaths]);
   const model = buildWasteReportModel(report, urls, urls);
   const missingUrls = photoPaths.length - model.photos.length;
