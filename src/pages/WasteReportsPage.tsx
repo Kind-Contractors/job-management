@@ -1,35 +1,29 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useDebouncedValue } from '../lib/dialogHooks';
 import {
   getWasteReport,
-  issueWasteVideoLinks,
   listWasteReports,
   setWasteReportArchived,
   setWasteReportSent,
   signWasteMediaUrls,
   signWasteVideoPlaybackUrl,
   WASTE_LIST_LIMIT,
-  type WasteReportDetail,
   type WasteReportListRow,
   type WasteStatusFilter,
 } from '../repository/wasteReportsRepository';
-import { formatWasteWorkDates, generateWasteReportPdf, prepareWasteReportPdf, singleLineAddress, wasteReportPdfFileName, type PreparedWastePdf } from '../lib/wasteReportPdf';
-import { saveClientReportPdf } from '../lib/clientReportDownload';
-import { ClientVideoLinkError } from '../lib/clientVideoLinks';
+import { formatWasteWorkDates, singleLineAddress } from '../lib/wasteReportPdf';
 import WasteReportDetailPanel, { formatWasteWhen } from '../components/waste/WasteReportDetailPanel';
 import WasteReportEditSession from '../components/waste/WasteReportEditSession';
 import { confirmLeave } from '../lib/unsavedEditsGuard';
-import { ReportViewerDialog } from '../components/buildings/BuildingReportsPanel';
-import SkippedPhotosDialog from '../components/reports/SkippedPhotosDialog';
+import { useWastePdf } from '../components/waste/useWastePdf';
+import WasteConfirmDialog from '../waste/WasteConfirmDialog';
 
+// Reports marked as sent leave this page: they are listed in Records (Waste reports tab). Archived ones stay here.
 export const WASTE_STATUS_OPTIONS: { value: WasteStatusFilter; label: string }[] = [
-  { value: 'active', label: 'Active' },
   { value: 'unsent', label: 'Not sent' },
-  { value: 'sent', label: 'Sent' },
   { value: 'archived', label: 'Archived' },
-  { value: 'all', label: 'All' },
 ];
 
 /** One row of the list: the address, the work dates, what it holds and its state. */
@@ -60,16 +54,10 @@ export function WasteReportRow({ row, selected, onSelect }: { row: WasteReportLi
   );
 }
 
-/** Why a PDF could not be made, in plain words. */
-function pdfError(err: unknown): string {
-  if (err instanceof ClientVideoLinkError) return err.message;
-  const message = err instanceof Error ? err.message : '';
-  return message ? `The PDF could not be made: ${message}` : 'The PDF could not be made. Try again.';
-}
-
 /**
  * Luke's Waste reports: Jack's submitted reports, searchable by address and filterable by work dates and state; the selected report's
- * photos, videos, PDF (with secure video links), "sent" mark, archive and history. Archived reports stay here (filter "Archived" / "All").
+ * photos, videos, PDF (with secure video links), "sent" mark, archive and history. A report marked as sent (after a confirmation) moves
+ * to Records; archived reports stay here (filter "Archived").
  * Edit opens the office's edit form in place of the detail (WasteReportEditSession); choosing another report while it has unsaved
  * changes asks first.
  */
@@ -79,13 +67,16 @@ export default function WasteReportsPage() {
   const [search, setSearch] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [status, setStatus] = useState<WasteStatusFilter>('active');
+  const [status, setStatus] = useState<WasteStatusFilter>('unsent');
   const debouncedSearch = useDebouncedValue(search, 300);
   const selectedId = searchParams.get('report');
-  const [busy, setBusy] = useState<'sent' | 'archive' | 'pdf' | null>(null);
+  const [busy, setBusy] = useState<'sent' | 'archive' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [viewer, setViewer] = useState<{ blob: Blob; fileName: string; title: string } | null>(null);
-  const [skipped, setSkipped] = useState<{ prepared: PreparedWastePdf; report: WasteReportDetail; mode: 'view' | 'download' } | null>(null);
+  // Set when the open report was just marked as sent: it has left this list for Records.
+  const [movedToRecords, setMovedToRecords] = useState(false);
+  // "Mark as sent" asks first: it moves the report out of this list and into Records. Unmark needs no confirmation.
+  const [confirmingSent, setConfirmingSent] = useState(false);
+  const pdf = useWastePdf();
   /** The report being edited, and a counter that starts a fresh edit ("Reload and start again"). */
   const [editing, setEditing] = useState<{ id: string; session: number } | null>(null);
 
@@ -108,6 +99,7 @@ export default function WasteReportsPage() {
     if (!(await confirmLeave())) return;
     setEditing(null);
     setActionError(null);
+    setMovedToRecords(false);
     const next = new URLSearchParams(searchParams);
     next.set('report', id);
     setSearchParams(next);
@@ -129,39 +121,20 @@ export default function WasteReportsPage() {
     },
     onMutate: (action) => {
       setActionError(null);
+      setMovedToRecords(false);
       setBusy(action.kind);
     },
+    onSuccess: (_data, action) => setMovedToRecords(action.kind === 'sent' && action.value),
     onError: (err) => setActionError(err instanceof Error ? err.message : 'That could not be saved. Try again.'),
     onSettled: async () => {
       await refresh();
       setBusy(null);
+      setConfirmingSent(false);
     },
   });
 
-  const finishPdf = async (prepared: PreparedWastePdf, forReport: WasteReportDetail, mode: 'view' | 'download') => {
-    const blob = await generateWasteReportPdf(forReport, prepared);
-    const fileName = wasteReportPdfFileName(forReport);
-    if (mode === 'download') saveClientReportPdf(blob, fileName);
-    else setViewer({ blob, fileName, title: singleLineAddress(forReport.address) });
-  };
-
-  const makePdf = async (mode: 'view' | 'download') => {
-    if (!report) return;
-    setActionError(null);
-    setBusy('pdf');
-    try {
-      const prepared = await prepareWasteReportPdf(report, { signUrls: (paths) => signWasteMediaUrls(paths, 600), requestLinks: () => issueWasteVideoLinks(report.id) });
-      if (prepared.skippedPhotos > 0) setSkipped({ prepared, report, mode });
-      else await finishPdf(prepared, report, mode);
-    } catch (err) {
-      setActionError(pdfError(err));
-    } finally {
-      setBusy(null);
-    }
-  };
-
   const rows = list.data?.rows ?? [];
-  const filtered = !!(debouncedSearch.trim() || from || to || status !== 'active');
+  const filtered = !!(debouncedSearch.trim() || from || to || status !== 'unsent');
 
   return (
     <div className="flex min-h-0 flex-1">
@@ -213,7 +186,7 @@ export default function WasteReportsPage() {
           {list.isError && <p className="px-4 py-3 text-[12.5px] text-missed-fg">{list.error instanceof Error ? list.error.message : 'The reports could not be loaded.'}</p>}
           {!list.isPending && !list.isError && rows.length === 0 && (
             <p className="px-4 py-3 text-[12.5px] text-neutral-600">
-              {filtered ? 'No waste reports match these filters.' : 'No waste reports yet.'}
+              {filtered ? 'No waste reports match these filters.' : 'No waste reports waiting to be sent. Sent ones are in Records.'}
             </p>
           )}
           {rows.map((r) => (
@@ -228,6 +201,15 @@ export default function WasteReportsPage() {
         {selectedId && detail.isPending && <p className="p-6 text-[13px] text-neutral-500">Loading…</p>}
         {selectedId && detail.isError && <p className="p-6 text-[13px] text-missed-fg">The report could not be loaded.</p>}
         {selectedId && detail.isSuccess && !report && <p className="p-6 text-[13px] text-neutral-600">This report wasn’t found.</p>}
+        {report && movedToRecords && report.sentAt && (
+          <div role="status" className="mx-6 mt-4 border border-done bg-done/10 px-3 py-2 text-[12.5px] text-done-fg">
+            Marked as sent. It has left this list and is now in{' '}
+            <Link to="/records?tab=waste" className="font-semibold underline">
+              Records
+            </Link>
+            .
+          </div>
+        )}
         {report && editing?.id === report.id && (
           <WasteReportEditSession
             key={`${report.id}:${editing.session}`}
@@ -252,11 +234,11 @@ export default function WasteReportsPage() {
             urls={urls.data ?? {}}
             urlsLoading={urls.isPending && mediaPaths.length > 0}
             onPlay={(video) => signWasteVideoPlaybackUrl(video.storagePath)}
-            busy={busy}
-            error={actionError}
-            onViewPdf={() => void makePdf('view')}
-            onDownloadPdf={() => void makePdf('download')}
-            onSetSent={(sent) => change.mutate({ kind: 'sent', value: sent })}
+            busy={busy ?? (pdf.busyReportId === report.id ? 'pdf' : null)}
+            error={actionError ?? (pdf.errors[report.id] || null)}
+            onViewPdf={() => void pdf.start(report, 'view')}
+            onDownloadPdf={() => void pdf.start(report, 'download')}
+            onSetSent={(sent) => (sent ? setConfirmingSent(true) : change.mutate({ kind: 'sent', value: false }))}
             onSetArchived={(archived) => change.mutate({ kind: 'archive', value: archived })}
             onEdit={() => {
               setActionError(null);
@@ -266,21 +248,23 @@ export default function WasteReportsPage() {
         )}
       </div>
 
-      {skipped && (
-        <SkippedPhotosDialog
-          count={skipped.prepared.skippedPhotos}
-          action={skipped.mode}
-          onCancel={() => setSkipped(null)}
-          onContinue={() => {
-            const s = skipped;
-            setSkipped(null);
-            void finishPdf(s.prepared, s.report, s.mode).catch((err: unknown) => setActionError(pdfError(err)));
-          }}
+      {confirmingSent && report && (
+        <WasteConfirmDialog
+          ariaLabel="Confirm mark as sent"
+          message={
+            <>
+              Mark the report for <span className="font-semibold">{singleLineAddress(report.address)}</span> as sent to the client? It will leave this list and
+              move to Records.
+            </>
+          }
+          confirmLabel={busy === 'sent' ? 'Saving…' : 'Mark as sent'}
+          cancelLabel="Cancel"
+          busy={busy === 'sent'}
+          onCancel={() => setConfirmingSent(false)}
+          onConfirm={() => change.mutate({ kind: 'sent', value: true })}
         />
       )}
-      {viewer && (
-        <ReportViewerDialog label="Waste report" title={viewer.title} blob={viewer.blob} onDownload={() => saveClientReportPdf(viewer.blob, viewer.fileName)} onClose={() => setViewer(null)} />
-      )}
+      {pdf.dialogs}
     </div>
   );
 }

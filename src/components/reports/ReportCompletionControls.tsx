@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { backdropDismiss } from '../../lib/dialogHooks';
 
 // Small, presentational pieces for the "Completed" step of the Ready for client workflow. All state and every write
 // live in ReadyForClientPage (CLAUDE.md section 12: orchestration in the container, not here).
@@ -74,42 +75,70 @@ export function CompleteButton({ disabled, onClick }: { disabled?: boolean; onCl
   );
 }
 
-/** One-line confirmation before a report is marked Completed (it removes the report from the queue). */
+/** Confirmation popup before a report is marked Completed (it removes the report from the queue). Same overlay as SendConfirmDialog. */
 export function CompleteConfirm({
   sentAt,
   pending,
+  error,
   onConfirm,
   onCancel,
 }: {
   /** When the report was emailed through the system, if it was. Null for a report delivered by hand or not yet delivered. */
   sentAt: string | null;
   pending: boolean;
+  /** Why the last attempt failed, shown inside the popup so it isn't hidden behind it. */
+  error: string | null;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  // Closes on a backdrop click (never while saving: see backdropDismiss).
+  const backdrop = backdropDismiss(pending ? undefined : onCancel);
   return (
-    <div role="group" aria-label="Confirm completed" className="mt-2 flex flex-col gap-1.5 border border-teal-700 bg-teal-100 p-2.5 text-[12px] text-ink">
-      <div>
-        Mark this report as <span className="font-semibold">Completed</span>? It will leave the Ready for client queue.{' '}
-        {sentAt ? `It was emailed to the client on ${formatWhen(sentAt)}.` : 'It has not been emailed through the system - use this when you delivered it by hand.'}
-      </div>
-      <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={onConfirm}
-          disabled={pending}
-          className="cursor-pointer bg-teal px-3 py-1 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {pending ? 'Saving…' : 'Mark completed'}
-        </button>
-        <button
-          type="button"
-          onClick={onCancel}
-          disabled={pending}
-          className="cursor-pointer border border-neutral-300 bg-white px-3 py-1 text-xs text-neutral-700 hover:bg-neutral-100 disabled:opacity-60"
-        >
-          Cancel
-        </button>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30" {...backdrop}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="complete-confirm-title"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && !pending) onCancel();
+        }}
+        className="w-[400px] border border-neutral-300 bg-white p-4 text-[12.5px] text-ink"
+      >
+        <div className="border-b border-divider pb-2.5">
+          <div className="font-heading text-[10px] font-semibold tracking-[0.16em] text-neutral-600 uppercase">Confirm completed</div>
+          <h2 id="complete-confirm-title" className="mt-1 font-heading text-lg font-semibold">
+            Mark this report as Completed?
+          </h2>
+        </div>
+        <p className="mt-3">
+          It will leave the Ready for client queue.{' '}
+          {sentAt ? `It was emailed to the client on ${formatWhen(sentAt)}.` : 'It has not been emailed through the system - use this when you delivered it by hand.'}
+        </p>
+        {error && (
+          <div role="alert" className="mt-2.5 text-[11.5px] text-missed-fg">
+            {error}
+          </div>
+        )}
+        <div className="mt-3.5 flex gap-1.5">
+          <button
+            type="button"
+            autoFocus
+            onClick={onConfirm}
+            disabled={pending}
+            className="cursor-pointer bg-teal px-3 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {pending ? 'Saving…' : 'Mark completed'}
+          </button>
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={pending}
+            className="cursor-pointer border border-neutral-300 px-3 py-1.5 text-xs text-neutral-600 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            Cancel
+          </button>
+        </div>
       </div>
     </div>
   );
