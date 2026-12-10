@@ -4,6 +4,7 @@
 import type { JobRow, LocalInvoiceStatus } from '../domain/types';
 import { isReportAvailableForBuilding, type BuildingReportEntry } from './buildingReports';
 import type { InvoiceRecord, InvoiceRecordLine } from '../repository/invoiceRecordsRepository';
+import type { WasteReportListRow } from '../repository/wasteReportsRepository';
 
 // ---- job reports ------------------------------------------------------------------------------------------------------------------
 
@@ -56,6 +57,27 @@ export function filterReportRecords(entries: BuildingReportEntry[], f: ReportRec
     if (f.to && day > f.to) return false;
     if (!q) return true;
     return [e.job.clientName, e.job.buildingName, e.job.street, e.job.postcode, e.job.jobSummary].some((v) => norm(v).includes(q));
+  });
+}
+
+// ---- waste reports ---------------------------------------------------------------------------------------------------------------
+
+export interface WasteRecordFilters {
+  search: string;
+  /** yyyy-mm-dd, on the date it was marked as sent; '' = open-ended. */
+  from: string;
+  to: string;
+}
+
+/** Search (address) and marked-as-sent date range, over the waste reports marked as sent (they leave Waste reports for Records). */
+export function filterWasteRecords(rows: WasteReportListRow[], f: WasteRecordFilters): WasteReportListRow[] {
+  const q = f.search.trim().toLowerCase();
+  return rows.filter((r) => {
+    if (!r.sentAt) return false;
+    const day = r.sentAt.slice(0, 10);
+    if (f.from && day < f.from) return false;
+    if (f.to && day > f.to) return false;
+    return !q || norm(r.address).includes(q);
   });
 }
 

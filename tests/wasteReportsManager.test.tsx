@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { escapeLike, listWasteReports, type WasteReportDetail } from '../src/repository/wasteReportsRepository';
 import WasteReportDetailPanel from '../src/components/waste/WasteReportDetailPanel';
-import { WasteReportRow } from '../src/pages/WasteReportsPage';
+import { WASTE_STATUS_OPTIONS, WasteReportRow } from '../src/pages/WasteReportsPage';
 import { buildWasteReportModel, generateWasteReportPdf, singleLineAddress, wasteReportLayout, wasteReportPdfFileName, formatWasteWorkDates } from '../src/lib/wasteReportPdf';
 import { generateClientReportPdf, serviceReportLayout } from '../src/lib/clientReportPdf';
 import type { ClientReportModel } from '../src/lib/clientReportModel';
@@ -112,6 +112,10 @@ test('detail: sent and archived states say by whom and when, offer Unmark / Rest
   assert.match(html, />Unmark</);
   assert.match(html, /Archived.*3 Nov 2026, 08:00 by Luke\. Its video links still work\./s);
   assert.match(html, />Restore</);
+});
+
+test('list filters: Not sent and Archived only - sent reports are in Records', () => {
+  assert.deepEqual(WASTE_STATUS_OPTIONS.map((o) => o.value), ['unsent', 'archived']);
 });
 
 test('list row: one-line address, work dates, counts and its state', () => {

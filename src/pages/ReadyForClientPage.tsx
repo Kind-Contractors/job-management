@@ -1489,7 +1489,7 @@ export default function ReadyForClientPage({
                     {sendError}
                   </div>
                 )}
-                {completionError && (
+                {completionError && !confirmingComplete && (
                   <div
                     role="alert"
                     className="mb-2 text-[11.5px] text-missed-fg"
@@ -1549,8 +1549,12 @@ export default function ReadyForClientPage({
                   <CompleteConfirm
                     sentAt={alreadySentAt}
                     pending={completeMutation.isPending}
+                    error={completionError}
                     onConfirm={() => completeMutation.mutate(reportId)}
-                    onCancel={() => setConfirmingComplete(false)}
+                    onCancel={() => {
+                      setConfirmingComplete(false);
+                      setCompletionError(null);
+                    }}
                   />
                 )}
               </div>

@@ -18,7 +18,7 @@ import kindContractorsLogo from '../../assets/kind_Contractors_logo.png';
 export const SEARCHABLE_ROUTES = ['/jobs', '/buildings', '/this-week', '/historical-jobs', '/monthly-plan', '/records'] as const;
 
 /** What the box searches on a route whose page searches more than jobs and buildings. */
-const SEARCH_PLACEHOLDER: Record<string, string> = { '/records': 'Search records: client, building, job or invoice number' };
+const SEARCH_PLACEHOLDER: Record<string, string> = { '/records': 'Search records: client, building, address, job or invoice number' };
 
 export function isSearchableRoute(pathname: string): boolean {
   return (SEARCHABLE_ROUTES as readonly string[]).includes(pathname);

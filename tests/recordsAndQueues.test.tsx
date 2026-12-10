@@ -17,7 +17,8 @@ import { accountsQueueRows, clientQueueRows, isVisitInAccountsQueue, queueCounts
 import { isReportAwaitingCompletion, isReportDelivered, isReportReadyForClient, isVisitReadyForAccounts } from '../src/lib/statusPresentation';
 import { hasIncompleteReportWork } from '../src/components/jobs/JobLifecycleDialog';
 import { clientChangeImpact } from '../src/lib/buildingClientChange';
-import { deliveredReportRecords, exVatTotal, filterInvoiceRecords, filterReportRecords, INVOICE_STATUS_LABEL, xeroInvoiceUrl } from '../src/lib/records';
+import { deliveredReportRecords, exVatTotal, filterInvoiceRecords, filterReportRecords, filterWasteRecords, INVOICE_STATUS_LABEL, xeroInvoiceUrl } from '../src/lib/records';
+import type { WasteReportListRow } from '../src/repository/wasteReportsRepository';
 import { listBuildingInvoiceRecords, listInvoiceRecords, mapInvoiceRecord, type InvoiceRecord } from '../src/repository/invoiceRecordsRepository';
 import { IN_XERO_INVOICE_STATUSES } from '../src/lib/invoiceStatus';
 import RecordsPage from '../src/pages/RecordsPage';
@@ -173,6 +174,48 @@ test('RECORDS page, reports tab: lists delivered reports; active jobs link to Re
   assert.doesNotMatch(html, /r1c cleaning · Visit|r1d cleaning · Visit/);
 });
 
+// ---- Records: waste reports -------------------------------------------------------------------------------------------------------
+// A waste report marked as sent leaves the Waste reports list (it only offers Not sent / Archived) and is listed here instead.
+const wasteRow = (id: string, over: Partial<WasteReportListRow> = {}): WasteReportListRow => ({
+  id, address: `${id} High Street\nLeeds LS1 1AA`, startDate: '2026-10-31', endDate: '2026-11-01', submittedAt: '2026-11-01T17:00:00Z', reporterName: 'Jack',
+  photoCount: 2, videoCount: 1, sentAt: '2026-11-02T11:00:00Z', sentBy: 'Luke', archivedAt: null, archivedBy: null, ...over,
+});
+const SENT_WASTE_KEY = ['wasteReports', { search: '', from: '', to: '', status: 'sent' }];
+
+test('records: waste reports filter by address and by the date they were marked as sent; unsent ones never appear', () => {
+  const rows = [wasteRow('w1'), wasteRow('w2', { address: '9 Park Road\nYork', sentAt: '2026-11-05T09:00:00Z' }), wasteRow('w3', { sentAt: null })];
+  const f = (o: Partial<Parameters<typeof filterWasteRecords>[1]>) => filterWasteRecords(rows, { search: '', from: '', to: '', ...o }).map((r) => r.id);
+  assert.deepEqual(f({}), ['w1', 'w2']);
+  assert.deepEqual(f({ search: 'park' }), ['w2']);
+  assert.deepEqual(f({ from: '2026-11-03' }), ['w2']);
+  assert.deepEqual(f({ to: '2026-11-02' }), ['w1']);
+});
+
+test('RECORDS page, waste reports tab: sent waste reports with View / Download PDF and a link back to Waste reports', () => {
+  const html = wrap(<RecordsPage />, '/records?tab=waste', (qc) => {
+    qc.setQueryData(['jobRows'], []);
+    qc.setQueryData(['historicalJobRows'], []);
+    qc.setQueryData(['invoiceRecords'], []);
+    qc.setQueryData(SENT_WASTE_KEY, { rows: [wasteRow('w1'), wasteRow('w2')], truncated: false });
+  });
+  assert.equal((html.match(/data-testid="waste-record"/g) ?? []).length, 2);
+  assert.match(html, /Waste reports \(2\)/);
+  assert.match(html, /w1 High Street, Leeds LS1 1AA/);
+  assert.match(html, /Sent 2 Nov 2026/);
+  assert.match(html, />View report</);
+  assert.match(html, />Download PDF</);
+  assert.match(html, /href="\/waste-reports\?report=w1"[^>]*>Open…/);
+});
+
+test('WASTE REPORTS page: only Not sent and Archived - a report marked as sent moves to Records', () => {
+  const page = src('src', 'pages', 'WasteReportsPage.tsx');
+  assert.match(page, /useState<WasteStatusFilter>\('unsent'\)/);
+  assert.match(page, /to="\/records\?tab=waste"/);
+  // Mark as sent asks first (it moves the report to Records); Unmark does not.
+  assert.match(page, /onSetSent=\{\(sent\) => \(sent \? setConfirmingSent\(true\)/);
+  assert.match(page, /ariaLabel="Confirm mark as sent"/);
+});
+
 // ---- Records: invoices --------------------------------------------------------------------------------------------------------
 function invRow(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -272,7 +315,7 @@ test('RECORDS page, invoices tab: in-Xero invoices listed, the status filter off
   assert.match(select, />Sent \(emailed\)</);
   assert.match(select, />In Xero · not emailed</);
   assert.doesNotMatch(select, /Draft|Sending|Failed/);
-  assert.match(html, /Job reports already delivered to clients, and invoices created in Xero\. Work still to do, including draft invoices, is in Ready for client and Ready for accounts\./);
+  assert.match(html, /Job reports already delivered to clients, waste reports marked as sent, and invoices created in Xero\. Work still to do, including draft invoices, is in Ready for client and Ready for accounts\./);
   assert.match(html, /£250\.25 <span[^>]*>ex VAT<\/span>/);
   assert.match(html, /Statuses are as recorded in JMS/);
   assert.match(html, /Paid, voided or credited invoices are only shown in Xero/);
