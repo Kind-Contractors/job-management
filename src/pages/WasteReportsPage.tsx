@@ -19,6 +19,8 @@ import { formatWasteWorkDates, generateWasteReportPdf, prepareWasteReportPdf, si
 import { saveClientReportPdf } from '../lib/clientReportDownload';
 import { ClientVideoLinkError } from '../lib/clientVideoLinks';
 import WasteReportDetailPanel, { formatWasteWhen } from '../components/waste/WasteReportDetailPanel';
+import WasteReportEditSession from '../components/waste/WasteReportEditSession';
+import { confirmLeave } from '../lib/unsavedEditsGuard';
 import { ReportViewerDialog } from '../components/buildings/BuildingReportsPanel';
 import SkippedPhotosDialog from '../components/reports/SkippedPhotosDialog';
 
@@ -68,6 +70,8 @@ function pdfError(err: unknown): string {
 /**
  * Luke's Waste reports: Jack's submitted reports, searchable by address and filterable by work dates and state; the selected report's
  * photos, videos, PDF (with secure video links), "sent" mark, archive and history. Archived reports stay here (filter "Archived" / "All").
+ * Edit opens the office's edit form in place of the detail (WasteReportEditSession); choosing another report while it has unsaved
+ * changes asks first.
  */
 export default function WasteReportsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -82,6 +86,8 @@ export default function WasteReportsPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [viewer, setViewer] = useState<{ blob: Blob; fileName: string; title: string } | null>(null);
   const [skipped, setSkipped] = useState<{ prepared: PreparedWastePdf; report: WasteReportDetail; mode: 'view' | 'download' } | null>(null);
+  /** The report being edited, and a counter that starts a fresh edit ("Reload and start again"). */
+  const [editing, setEditing] = useState<{ id: string; session: number } | null>(null);
 
   const filters = { search: debouncedSearch, from, to, status };
   const list = useQuery({ queryKey: ['wasteReports', filters], queryFn: () => listWasteReports(filters) });
@@ -96,7 +102,11 @@ export default function WasteReportsPage() {
     meta: { persist: false },
   });
 
-  const select = (id: string) => {
+  const select = async (id: string) => {
+    if (id === selectedId) return;
+    // An edit with unsaved changes asks before it is left (lib/unsavedEditsGuard.ts).
+    if (!(await confirmLeave())) return;
+    setEditing(null);
     setActionError(null);
     const next = new URLSearchParams(searchParams);
     next.set('report', id);
@@ -207,7 +217,7 @@ export default function WasteReportsPage() {
             </p>
           )}
           {rows.map((r) => (
-            <WasteReportRow key={r.id} row={r} selected={r.id === selectedId} onSelect={() => select(r.id)} />
+            <WasteReportRow key={r.id} row={r} selected={r.id === selectedId} onSelect={() => void select(r.id)} />
           ))}
           {list.data?.truncated && <p className="px-4 py-3 text-[11.5px] text-neutral-500">Showing the newest {WASTE_LIST_LIMIT}. Narrow the search or dates to see older ones.</p>}
         </div>
@@ -218,7 +228,25 @@ export default function WasteReportsPage() {
         {selectedId && detail.isPending && <p className="p-6 text-[13px] text-neutral-500">Loading…</p>}
         {selectedId && detail.isError && <p className="p-6 text-[13px] text-missed-fg">The report could not be loaded.</p>}
         {selectedId && detail.isSuccess && !report && <p className="p-6 text-[13px] text-neutral-600">This report wasn’t found.</p>}
-        {report && (
+        {report && editing?.id === report.id && (
+          <WasteReportEditSession
+            key={`${report.id}:${editing.session}`}
+            report={report}
+            urls={urls.data ?? {}}
+            onSaved={async () => {
+              await refresh();
+              setEditing(null);
+            }}
+            onClose={(reload) => {
+              if (!reload) {
+                setEditing(null);
+                return;
+              }
+              void refresh().then(() => setEditing({ id: report.id, session: editing.session + 1 }));
+            }}
+          />
+        )}
+        {report && editing?.id !== report.id && (
           <WasteReportDetailPanel
             report={report}
             urls={urls.data ?? {}}
@@ -230,6 +258,10 @@ export default function WasteReportsPage() {
             onDownloadPdf={() => void makePdf('download')}
             onSetSent={(sent) => change.mutate({ kind: 'sent', value: sent })}
             onSetArchived={(archived) => change.mutate({ kind: 'archive', value: archived })}
+            onEdit={() => {
+              setActionError(null);
+              setEditing({ id: report.id, session: 0 });
+            }}
           />
         )}
       </div>
