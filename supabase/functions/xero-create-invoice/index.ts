@@ -95,7 +95,9 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { assertManager, UnauthorizedError } from '../_shared/auth.ts';
 import {
   createOrUpdateAuthorisedInvoice,
+  describeXeroRateLimit,
   emailInvoice,
+  isXeroRateLimited,
   describeTaxRateProblem,
   find20PercentSalesTaxRate,
   findSalesAccount,
@@ -376,6 +378,9 @@ Deno.serve(async (req: Request) => {
     connectedOrgId = await assertConnectedToExpectedOrganisation(accessToken);
   } catch (err) {
     const message = errorMessage(err);
+    if (isXeroRateLimited(err)) {
+      return json({ status: 'blocked', code: 'XERO_RATE_LIMITED', error: describeXeroRateLimit(err.rateLimit, 'Nothing was sent to Xero.') }, 503);
+    }
     if (err instanceof XeroSafeguardError) return json({ status: 'blocked', code: err.code, error: message }, 503);
     return json({ status: 'blocked', code: 'XERO_AUTH_FAILED', error: message }, 502);
   }

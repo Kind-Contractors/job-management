@@ -150,9 +150,14 @@ globalThis.fetch = (async (input: any, init?: any) => {
 }) as typeof fetch;
 
 for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) (console as any)[level] = () => {};
-beforeEach(reset);
+// Each test starts with no cached Xero token or organisation.
+beforeEach(() => {
+  reset();
+  xeroCache.resetXeroConnectionCache();
+});
 reset();
 await import('../supabase/functions/xero-link-contact/index.ts');
+const xeroCache = await import('../supabase/functions/_shared/xeroClient.ts');
 
 /** The building as the page has it after a reload. */
 const reload = (id: string): BuildingRow => mapBuildingRow(db.buildings[id]);
@@ -298,6 +303,8 @@ test('ERROR: wrong Xero organisation connected, or not a manager - the reason re
   const b = reload(B_NONE);
   const dci = await find('137 Randolph', DCI);
   db.orgId = OTHER_ORG;
+  // A Custom Connection cannot change organisation without new credentials (which never reuse the cache); faked here, so forget it.
+  xeroCache.resetXeroConnectionCache();
   await assert.rejects(() => saveAs(b, dci), /not the one this environment is configured for/);
   db.orgId = ORG;
   db.role = 'technician';

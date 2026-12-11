@@ -167,13 +167,15 @@ for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {
   (console as any)[level] = (...args: unknown[]) => { consoleLines.push(args.map(String).join(' ')); };
 }
 
-beforeEach(() => { reset(); world.violations = []; consoleLines.length = 0; });
+// Each test starts with no cached Xero token or organisation (the cache itself is tested in xeroConnectionCache.test.ts).
+beforeEach(() => { reset(); xeroCache.resetXeroConnectionCache(); world.violations = []; consoleLines.length = 0; });
 afterEach(() => {
   assert.deepEqual(world.violations, [], 'something other than a read was sent to Xero');
   assert.deepEqual(world.unexpected, [], 'an unexpected request was made');
 });
 
 await import('../supabase/functions/xero-link-contact/index.ts');
+const xeroCache = await import('../supabase/functions/_shared/xeroClient.ts');
 
 function call(body: Record<string, unknown>, opts: { method?: string } = {}) {
   return handler(new Request('https://fn.test/xero-link-contact', {

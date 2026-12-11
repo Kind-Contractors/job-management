@@ -12,6 +12,11 @@
 // Function's own environment (Supabase Edge Function secrets). Never log,
 // return, or otherwise surface either value, or the raw access token, from
 // any function that imports this module.
+//
+// Xero allows each organisation 60 API calls a minute, 5,000 a day and 5 at a time. So that every action does not spend a
+// token request and a GET /Organisation before its real call, the token and the verified organisation are kept while this
+// function instance stays loaded (see "connection cache" below). Nothing is ever retried automatically: a 429 is reported
+// with Xero's own Retry-After and X-Rate-Limit-Problem, and the caller decides.
 
 const TOKEN_URL = 'https://identity.xero.com/connect/token';
 const API_BASE = 'https://api.xero.com/api.xro/2.0';
@@ -22,18 +27,50 @@ interface XeroTokenResponse {
   expires_in: number;
 }
 
-/**
- * Exchanges the Edge Function's own client_id/secret for an access token.
- * Throws a plain Error with only the HTTP status and Xero's own (non-secret)
- * error payload — never the credentials themselves — if the exchange fails.
- */
-export async function getXeroAccessToken(): Promise<string> {
-  const clientId = Deno.env.get('XERO_CLIENT_ID');
-  const clientSecret = Deno.env.get('XERO_CLIENT_SECRET');
-  if (!clientId || !clientSecret) {
-    throw new Error('XERO_CLIENT_ID/XERO_CLIENT_SECRET are not configured in this Edge Function\'s secrets.');
-  }
+/** Xero's own rate-limit details from a 429 response, or null when it sent none (or sent something unreadable). */
+export interface XeroRateLimit {
+  /** Seconds Xero asked us to wait (Retry-After, as seconds or an HTTP date), or null. */
+  retryAfterSeconds: number | null;
+  /** Which limit was hit (X-Rate-Limit-Problem: for example "minute", "day", "concurrent", "appminute"), or null. */
+  problem: string | null;
+}
 
+function parseRetryAfter(value: string | null): number | null {
+  const v = (value ?? '').trim();
+  if (v === '') return null;
+  if (/^\d+$/.test(v)) return Number(v);
+  const when = Date.parse(v);
+  return Number.isNaN(when) ? null : Math.max(0, Math.ceil((when - clock()) / 1000));
+}
+
+/** Only a short word is kept: the header is Xero's, so anything else is not echoed into logs or messages. */
+function parseProblem(value: string | null): string | null {
+  const v = (value ?? '').trim().toLowerCase();
+  return /^[a-z]{1,32}$/.test(v) ? v : null;
+}
+
+export function readRateLimit(headers: Headers): XeroRateLimit {
+  return { retryAfterSeconds: parseRetryAfter(headers.get('retry-after')), problem: parseProblem(headers.get('x-rate-limit-problem')) };
+}
+
+/** The endpoint for a log line: no query string (a search term can be an email address) and no ids. */
+function endpointForLog(path: string): string {
+  return path.split('?')[0].replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ':id');
+}
+
+/** One structured line per 429: the endpoint and Xero's limit details only - never a token, secret, body, id or search term. */
+function logRateLimited(endpoint: string, rateLimit: XeroRateLimit): void {
+  console.warn(
+    JSON.stringify({ event: 'xero_rate_limited', endpoint: endpointForLog(endpoint), status: 429, retryAfterSeconds: rateLimit.retryAfterSeconds, rateLimitProblem: rateLimit.problem }),
+  );
+}
+
+/**
+ * Exchanges the Edge Function's own client_id/secret for an access token (one request, no cache; see getXeroAccessToken).
+ * Throws with only the HTTP status and Xero's own (non-secret) error payload - never the credentials themselves. A 429 is a
+ * XeroHttpError carrying Xero's rate-limit details.
+ */
+async function requestXeroToken(clientId: string, clientSecret: string): Promise<{ token: string; expiresInSeconds: number | null }> {
   const basicAuth = btoa(`${clientId}:${clientSecret}`);
 
   const response = await fetch(TOKEN_URL, {
@@ -45,6 +82,11 @@ export async function getXeroAccessToken(): Promise<string> {
     body: 'grant_type=client_credentials',
   });
 
+  if (response.status === 429) {
+    const rateLimit = readRateLimit(response.headers);
+    logRateLimited('identity/connect/token', rateLimit);
+    throw new XeroHttpError(429, 'Xero token request failed (HTTP 429).', rateLimit);
+  }
   if (!response.ok) {
     // Xero's own token-error body is a standard OAuth2 error shape (e.g.
     // {"error":"invalid_client"}) — safe to relay, it never echoes the
@@ -54,7 +96,144 @@ export async function getXeroAccessToken(): Promise<string> {
   }
 
   const token = (await response.json()) as XeroTokenResponse;
-  return token.access_token;
+  const expiresIn = typeof token.expires_in === 'number' && Number.isFinite(token.expires_in) ? token.expires_in : null;
+  return { token: token.access_token, expiresInSeconds: expiresIn };
+}
+
+// ---- connection cache ---------------------------------------------------------------------------------------------------------
+// Kept in this module, so for as long as one Edge Function instance stays loaded. Both entries belong to ONE set of
+// credentials, identified by the client id and a SHA-256 hash of the secret (the secret itself is never stored here). Different
+// credentials - a swapped secret - never reuse either entry: they get their own token and their own organisation check.
+
+/** A token is not reused in its last minute, so it cannot expire between being handed out and being used. */
+export const TOKEN_REFRESH_MARGIN_MS = 60_000;
+/** How long a verified organisation is trusted before GET /Organisation is asked again (and never longer than its token). */
+export const ORGANISATION_VERIFICATION_TTL_MS = 10 * 60_000;
+
+let clock: () => number = () => Date.now();
+
+interface CachedToken {
+  fingerprint: string;
+  token: string;
+  expiresAt: number;
+}
+interface CachedOrganisation {
+  fingerprint: string;
+  token: string;
+  organisationId: string;
+  expiresAt: number;
+}
+
+let cachedToken: CachedToken | null = null;
+let tokenRequest: { fingerprint: string; promise: Promise<string> } | null = null;
+let cachedOrganisation: CachedOrganisation | null = null;
+let organisationRequest: { fingerprint: string; token: string; promise: Promise<string> } | null = null;
+
+async function credentialFingerprint(clientId: string, clientSecret: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(clientSecret));
+  const hash = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `${clientId}:${hash}`;
+}
+
+/** Forgets the cached token and organisation (for example after a 401). */
+export function forgetXeroConnection(): void {
+  cachedToken = null;
+  tokenRequest = null;
+  cachedOrganisation = null;
+  organisationRequest = null;
+}
+
+/** Forgets only the verified organisation, so the next check asks Xero again (after a failed or refused verification). */
+export function forgetOrganisationVerification(): void {
+  cachedOrganisation = null;
+  organisationRequest = null;
+}
+
+/** Tests only: an empty cache and, optionally, a fake clock. */
+export function resetXeroConnectionCache(now?: () => number): void {
+  forgetXeroConnection();
+  clock = now ?? (() => Date.now());
+}
+
+/**
+ * An access token for this Edge Function's own credentials. A token is reused until TOKEN_REFRESH_MARGIN_MS before it
+ * expires; requests that need one at the same moment share a single token request. A token Xero gave no lifetime for is used
+ * once and not kept. A failed request leaves nothing cached.
+ */
+export async function getXeroAccessToken(): Promise<string> {
+  const clientId = Deno.env.get('XERO_CLIENT_ID');
+  const clientSecret = Deno.env.get('XERO_CLIENT_SECRET');
+  if (!clientId || !clientSecret) {
+    throw new Error('XERO_CLIENT_ID/XERO_CLIENT_SECRET are not configured in this Edge Function\'s secrets.');
+  }
+  const fingerprint = await credentialFingerprint(clientId, clientSecret);
+
+  if (cachedToken && cachedToken.fingerprint !== fingerprint) forgetXeroConnection(); // the credentials changed
+  if (cachedToken && clock() < cachedToken.expiresAt) return cachedToken.token;
+  if (tokenRequest && tokenRequest.fingerprint === fingerprint) return tokenRequest.promise;
+
+  const promise = (async () => {
+    const { token, expiresInSeconds } = await requestXeroToken(clientId, clientSecret);
+    const expiresAt = expiresInSeconds === null ? 0 : clock() + expiresInSeconds * 1000 - TOKEN_REFRESH_MARGIN_MS;
+    if (expiresAt > clock()) cachedToken = { fingerprint, token, expiresAt };
+    return token;
+  })();
+  const request = { fingerprint, promise };
+  tokenRequest = request;
+  try {
+    return await promise;
+  } finally {
+    if (tokenRequest === request) tokenRequest = null;
+  }
+}
+
+/**
+ * The id of the organisation this connection is bound to, verified with GET /Organisation at most once per
+ * ORGANISATION_VERIFICATION_TTL_MS for the same credentials and token; concurrent checks share one request. A token that is
+ * not the cached one (for example one Xero gave no lifetime for) is always checked live. A failed lookup is never cached.
+ */
+export async function getVerifiedOrganisationId(accessToken: string): Promise<string> {
+  const owner = cachedToken && cachedToken.token === accessToken ? cachedToken : null;
+  if (!owner) return getConnectedOrganisationId(accessToken);
+  const { fingerprint } = owner;
+
+  if (cachedOrganisation && (cachedOrganisation.fingerprint !== fingerprint || cachedOrganisation.token !== accessToken)) cachedOrganisation = null;
+  if (cachedOrganisation && clock() < cachedOrganisation.expiresAt) return cachedOrganisation.organisationId;
+  if (organisationRequest && organisationRequest.fingerprint === fingerprint && organisationRequest.token === accessToken) return organisationRequest.promise;
+
+  const promise = (async () => {
+    const organisationId = await getConnectedOrganisationId(accessToken);
+    // Only kept while the same credentials and token are still the cached ones.
+    if (cachedToken && cachedToken.fingerprint === fingerprint && cachedToken.token === accessToken) {
+      cachedOrganisation = { fingerprint, token: accessToken, organisationId, expiresAt: Math.min(clock() + ORGANISATION_VERIFICATION_TTL_MS, cachedToken.expiresAt) };
+    }
+    return organisationId;
+  })();
+  const request = { fingerprint, token: accessToken, promise };
+  organisationRequest = request;
+  try {
+    return await promise;
+  } catch (err) {
+    forgetOrganisationVerification();
+    throw err;
+  } finally {
+    if (organisationRequest === request) organisationRequest = null;
+  }
+}
+
+/** Called on a non-2xx Accounting API answer: a 401 means the token is no longer good, so it (and its verification) is dropped. */
+async function failedResponse(response: Response, accessToken: string, path: string): Promise<XeroHttpError> {
+  if (response.status === 401 && cachedToken?.token === accessToken) forgetXeroConnection();
+  if (response.status === 429) {
+    const rateLimit = readRateLimit(response.headers);
+    logRateLimited(path, rateLimit);
+    // The body is not kept for a 429: it says nothing the headers do not, and the message must stay free of response data.
+    return new XeroHttpError(429, `Xero API request to ${endpointForLog(path)} failed (HTTP 429).`, rateLimit);
+  }
+  const body = await response.text();
+  return new XeroHttpError(response.status, `Xero API request to ${path} failed (HTTP ${response.status}): ${body}`);
 }
 
 /**
@@ -63,11 +242,39 @@ export async function getXeroAccessToken(): Promise<string> {
  */
 export class XeroHttpError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** Set on a 429: Xero's Retry-After and X-Rate-Limit-Problem. */
+  readonly rateLimit: XeroRateLimit | null;
+  constructor(status: number, message: string, rateLimit: XeroRateLimit | null = null) {
     super(message);
     this.name = 'XeroHttpError';
     this.status = status;
+    this.rateLimit = rateLimit;
   }
+}
+
+/** True for a Xero 429 (token or Accounting API). */
+export function isXeroRateLimited(err: unknown): err is XeroHttpError {
+  return err instanceof XeroHttpError && err.status === 429;
+}
+
+const PROBLEM_TEXT: Record<string, string> = {
+  minute: 'its per-minute limit',
+  day: 'its daily limit',
+  concurrent: 'its limit on requests at the same time',
+  appminute: 'its app-wide per-minute limit',
+};
+
+function waitText(seconds: number | null): string {
+  if (seconds === null) return 'in a minute or two';
+  if (seconds < 90) return `in about ${Math.max(1, seconds)} second${seconds === 1 ? '' : 's'}`;
+  if (seconds < 90 * 60) return `in about ${Math.round(seconds / 60)} minutes`;
+  return `in about ${Math.round(seconds / 3600)} hours`;
+}
+
+/** What a manager is told about a 429: that Xero is limiting requests, which limit, and when to try again. */
+export function describeXeroRateLimit(rateLimit: XeroRateLimit | null, outcome = 'Nothing was changed.'): string {
+  const which = rateLimit?.problem ? PROBLEM_TEXT[rateLimit.problem] ?? `its "${rateLimit.problem}" limit` : 'its request limit';
+  return `Xero is temporarily refusing requests from this app because it reached ${which} (HTTP 429). Try again ${waitText(rateLimit?.retryAfterSeconds ?? null)}. ${outcome}`;
 }
 
 /** A read-only GET against the Xero Accounting API, using an already-obtained access token. */
@@ -81,10 +288,7 @@ export async function xeroGet<T>(accessToken: string, path: string): Promise<T> 
     },
   });
 
-  if (!response.ok) {
-    const body = await response.text();
-    throw new XeroHttpError(response.status, `Xero API request to ${path} failed (HTTP ${response.status}): ${body}`);
-  }
+  if (!response.ok) throw await failedResponse(response, accessToken, path);
 
   return (await response.json()) as T;
 }
@@ -113,10 +317,8 @@ export async function xeroPost<T>(
     body: JSON.stringify(body),
   });
 
-  if (!response.ok) {
-    const responseBody = await response.text();
-    throw new XeroHttpError(response.status, `Xero API request to ${path} failed (HTTP ${response.status}): ${responseBody}`);
-  }
+  // Never retried here: a write (invoice create/update, email) is only ever repeated by a person, with its idempotency key.
+  if (!response.ok) throw await failedResponse(response, accessToken, path);
 
   // Some successful Xero responses (e.g. POST /Invoices/{id}/Email) return an
   // empty body — response.json() throws "Unexpected end of JSON input" on
@@ -139,8 +341,9 @@ export function isXeroId(value: unknown): value is string {
 }
 
 /**
- * The id of the Xero organisation this connection is actually bound to, read from Xero itself (GET /Organisation).
- * The credentials alone do not say which organisation they belong to, so the id is asked for rather than assumed.
+ * The id of the Xero organisation this connection is actually bound to, read from Xero itself (GET /Organisation), every time.
+ * The credentials alone do not say which organisation they belong to, so the id is asked for rather than assumed. The safeguard
+ * uses getVerifiedOrganisationId, which caches this per credentials and token.
  */
 export async function getConnectedOrganisationId(accessToken: string): Promise<string> {
   const result = await xeroGet<{ Organisations?: { OrganisationID?: string }[] }>(accessToken, '/Organisation');
