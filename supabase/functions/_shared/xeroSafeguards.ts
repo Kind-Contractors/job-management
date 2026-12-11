@@ -8,14 +8,19 @@
 // Both switches are unset (disabled) by default; neither overrides the organisation check or any other safeguard.
 //
 // A Custom Connection's credentials do not say which organisation they belong to, so the connected organisation's id is
-// read from Xero (GET /Organisation) and compared with the expected one on every send. Swapping the Xero secret to a
+// read from Xero (GET /Organisation) and compared with the expected one on every send. The id Xero returned is kept for the
+// same credentials and token for a few minutes (getVerifiedOrganisationId); the comparison with XERO_EXPECTED_ORG_ID is made
+// on every call, and a failed or refused verification is forgotten so the next call asks Xero again. Swapping the Xero secret to a
 // different organisation therefore cannot silently redirect invoices: the ids differ and the send is refused.
 //
 // Error messages never include organisation ids, contact ids or any credential.
 
 import {
-  getConnectedOrganisationId,
+  describeXeroRateLimit,
+  forgetOrganisationVerification,
   getContactById,
+  getVerifiedOrganisationId,
+  isXeroRateLimited,
   getInvoiceById,
   type XeroContact,
   type XeroInvoiceSummary,
@@ -27,6 +32,8 @@ export type SafeguardCode =
   | 'CREATION_DISABLED'
   | 'ORG_NOT_CONFIGURED'
   | 'ORG_LOOKUP_FAILED'
+  // Xero answered 429: it is limiting requests, which says nothing about the organisation.
+  | 'XERO_RATE_LIMITED'
   | 'ORG_MISMATCH'
   | 'NOT_LINKED'
   | 'LINK_NOT_IN_ORGANISATION'
@@ -100,8 +107,9 @@ export async function assertConnectedToExpectedOrganisation(accessToken: string)
 
   let connected: string;
   try {
-    connected = (await getConnectedOrganisationId(accessToken)).toLowerCase();
+    connected = (await getVerifiedOrganisationId(accessToken)).toLowerCase();
   } catch (err) {
+    if (isXeroRateLimited(err)) throw new XeroSafeguardError('XERO_RATE_LIMITED', describeXeroRateLimit(err.rateLimit));
     // Only the HTTP status is passed on (for example 401/403 points at a missing scope). The underlying message may
     // carry Xero's response body, which is deliberately left out.
     const status = err instanceof XeroHttpError ? ` (Xero returned HTTP ${err.status})` : '';
@@ -112,6 +120,7 @@ export async function assertConnectedToExpectedOrganisation(accessToken: string)
   }
 
   if (connected !== expected) {
+    forgetOrganisationVerification();
     throw new XeroSafeguardError(
       'ORG_MISMATCH',
       'Xero sending is blocked: the connected Xero organisation is not the one this environment is configured for.',

@@ -201,13 +201,15 @@ for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {
   (console as any)[level] = (...args: unknown[]) => { consoleLines.push(args.map(String).join(' ')); };
 }
 
-beforeEach(() => { reset(); world.violations = []; consoleLines.length = 0; });
+// Each test starts with no cached Xero token or organisation (the cache itself is tested in xeroConnectionCache.test.ts).
+beforeEach(() => { reset(); xeroCache.resetXeroConnectionCache(); world.violations = []; consoleLines.length = 0; });
 afterEach(() => {
   assert.deepEqual(world.violations, [], 'a rule was broken (Xero write, or service role misuse)');
   assert.deepEqual(world.unexpected, [], 'an unexpected request was made');
 });
 
 await import('../supabase/functions/xero-link-contact/index.ts');
+const xeroCache = await import('../supabase/functions/_shared/xeroClient.ts');
 
 const post = async (body: Record<string, unknown>) => {
   const res = await handler(new Request('https://fn.test/xero-link-contact', {

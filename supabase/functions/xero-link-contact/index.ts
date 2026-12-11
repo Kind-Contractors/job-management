@@ -39,7 +39,17 @@
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { assertManager, UnauthorizedError } from '../_shared/auth.ts';
-import { boundedSearchTerm, getContactById, getXeroAccessToken, isXeroId, searchContacts, XERO_SEARCH_TERM_MAX, XeroHttpError } from '../_shared/xeroClient.ts';
+import {
+  boundedSearchTerm,
+  describeXeroRateLimit,
+  getContactById,
+  getXeroAccessToken,
+  isXeroId,
+  isXeroRateLimited,
+  searchContacts,
+  XERO_SEARCH_TERM_MAX,
+  XeroHttpError,
+} from '../_shared/xeroClient.ts';
 import {
   assertConnectedToExpectedOrganisation,
   assertExpectedOrganisationConfigured,
@@ -152,6 +162,7 @@ async function connect(): Promise<{ accessToken: string; orgId: string }> {
   try {
     accessToken = await getXeroAccessToken();
   } catch (err) {
+    if (isXeroRateLimited(err)) throw err; // reported as a rate limit below, not as a failed login
     throw new LinkError('XERO_AUTH_FAILED', errorMessage(err), 502);
   }
   const orgId = await assertConnectedToExpectedOrganisation(accessToken);
@@ -627,7 +638,9 @@ Deno.serve(async (req: Request) => {
     }
   } catch (err) {
     if (err instanceof LinkError) return json({ ok: false, code: err.code, error: err.message }, err.status);
+    if (isXeroRateLimited(err)) return json({ ok: false, code: 'XERO_RATE_LIMITED', error: describeXeroRateLimit(err.rateLimit) }, 429);
     if (err instanceof XeroSafeguardError) {
+      if (err.code === 'XERO_RATE_LIMITED') return json({ ok: false, code: err.code, error: err.message }, 429);
       const gate = err.code === 'ORG_NOT_CONFIGURED' || err.code === 'ORG_LOOKUP_FAILED' || err.code === 'ORG_MISMATCH';
       return json({ ok: false, code: err.code, error: err.message }, gate ? 503 : 422);
     }

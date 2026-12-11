@@ -350,6 +350,8 @@ for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {
 
 beforeEach(() => {
   reset();
+  // No cached Xero token or organisation between tests (the cache itself is tested in xeroConnectionCache.test.ts).
+  xeroClient.resetXeroConnectionCache();
   world.contactViolations = [];
   consoleLines.length = 0;
 });
@@ -751,11 +753,12 @@ test('the manager check, kill switch and configuration check still come before A
   assert.equal(world.xeroLog.length, 0);
 });
 
-test('CONCURRENT requests: each verifies the organisation, but the atomic claim lets only one create the invoice', async () => {
+test('CONCURRENT requests: they share one token and one organisation check, and the atomic claim lets only one create the invoice', async () => {
   const responses = await Promise.all([call(), call(), call()]);
   const bodies = await Promise.all(responses.map((r) => r.clone().text()));
   assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409, 409], bodies.join(' | '));
-  assert.equal(accounting().filter((r) => r.path.endsWith('/Organisation')).length, 3, 'verified for every request');
+  assert.equal(accounting().filter((r) => r.path.endsWith('/Organisation')).length, 1, 'one organisation check, shared by all three');
+  assert.equal(world.xeroLog.filter((r) => r.host === 'identity.xero.com').length, 1, 'one token request, shared by all three');
   assert.equal(invoiceCreatesOrUpdates().length, 1);
   assert.equal(emailCalls().length, 1);
   assert.equal(world.invoiceCounter, 1);
