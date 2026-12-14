@@ -31,6 +31,7 @@ import JobCreator from '../components/jobs/JobCreator';
 import BandToggle from '../components/shared/BandToggle';
 import { matchesJobSearch } from '../lib/jobSearch';
 import SetScheduleDialog from '../components/monthlyPlan/SetScheduleDialog';
+import RoutePlanningView, { type RoutePlanningTab } from '../components/routePlanning/RoutePlanningView';
 
 function toISODate(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -145,6 +146,27 @@ export default function MonthlyPlanPage() {
   // Read from allRows, not from the entry that opened it, so the modal shows the job as it stands right now.
   const schedulingJob: JobRow | undefined = allRows.find((j) => j.id === schedulingJobId);
 
+  // Route planning is a separate lens on the same month (`?view=routes`); the plan below is untouched by it.
+  if (searchParams.get('view') === 'routes') {
+    const rtab = searchParams.get('rtab');
+    const tab: RoutePlanningTab = rtab === 'organise' || rtab === 'crews' || rtab === 'plan' || rtab === 'setup' ? rtab : 'occurrences';
+    return (
+      <RoutePlanningView
+        monthPrefix={monthPrefix}
+        monthLabel={monthLabel(monthPrefix)}
+        tab={tab}
+        onTabChange={(t) => setParam('rtab', t === 'occurrences' ? null : t)}
+        onStepMonth={stepMonth}
+        onBackToPlan={() => {
+          const params = new URLSearchParams(searchParams);
+          params.delete('view');
+          params.delete('rtab');
+          setSearchParams(params, { replace: true });
+        }}
+      />
+    );
+  }
+
   return (
     <div className="flex min-h-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
@@ -188,6 +210,12 @@ export default function MonthlyPlanPage() {
             </div>
           </div>
           <div className="ml-auto flex items-start gap-1.5">
+            <button
+              onClick={() => setParam('view', 'routes')}
+              className="cursor-pointer border border-neutral-300 px-2.5 py-1.5 text-xs text-neutral-700 hover:bg-neutral-100"
+            >
+              Route planning
+            </button>
             <button
               onClick={() => {
                 // The old band ids mean nothing under the other grouping, so the collapse state goes with them

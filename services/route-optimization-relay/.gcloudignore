@@ -1,0 +1,5 @@
+# Upload only what the image needs.
+*
+!Dockerfile
+!dist/
+!dist/server.mjs

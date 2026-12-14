@@ -42,6 +42,8 @@ await build({
     'process.env.NODE_ENV': '"test"',
     'import.meta.env.VITE_SUPABASE_URL': '"https://tests.invalid"',
     'import.meta.env.VITE_SUPABASE_ANON_KEY': '"test-key"',
+    // No Google Maps key in tests: the Google map is never loaded (the key's own tests pass a key in directly).
+    'import.meta.env.VITE_GOOGLE_MAPS_API_KEY': '""',
     'import.meta.env.DEV': 'false',
   },
   // Bundled ESM needs a require for any CommonJS dependency pulled in.
