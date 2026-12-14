@@ -24,14 +24,14 @@ test('MAP RULE: a Google map whenever the key is configured, no map without it -
 });
 
 test('THE KEY: only a plausible key is used; empty, spaces, junk and non-strings mean no Google map', () => {
-  assert.equal(normaliseMapsKey('AIzaSyA-1234567890abcdefghijklmnopqrstu'), 'AIzaSyA-1234567890abcdefghijklmnopqrstu');
-  assert.equal(normaliseMapsKey('  AIzaSyA-1234567890abcdefghijklmnopqrstu \n'), 'AIzaSyA-1234567890abcdefghijklmnopqrstu');
-  for (const bad of ['', '   ', 'short', 'has spaces in the middle of a long enough key', 'AIza"><script>alert(1)</script>', undefined, null, 42]) assert.equal(normaliseMapsKey(bad), null, String(bad));
+  assert.equal(normaliseMapsKey('test-google-maps-key'), 'test-google-maps-key');
+  assert.equal(normaliseMapsKey('  test-google-maps-key \n'), 'test-google-maps-key');
+  for (const bad of ['', '   ', 'short', 'has spaces in the middle of a long enough key', 'test"><script>alert(1)</script>', undefined, null, 42]) assert.equal(normaliseMapsKey(bad), null, String(bad));
 });
 
 // ---- the components ---------------------------------------------------------------------------------------------------------
 
-const KEY = 'AIzaSyA-1234567890abcdefghijklmnopqrstu';
+const KEY = 'test-google-maps-key';
 const plan: RoutePlan = {
   id: 'plan-1', periodFrom: '2027-02-01', periodTo: '2027-02-28', status: 'draft', revision: 7, approvedRevision: null, approvedAt: null, approvedBy: null,
   approvalNote: null, publishedAt: null, publishedBy: null, publishResult: null, createdAt: '2027-01-20T09:00:00Z',

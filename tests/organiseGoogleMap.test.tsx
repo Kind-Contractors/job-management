@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import OrganiseMap, { type MapPlace } from '../src/components/routePlanning/OrganiseMap';
 import { isAdditiveClick, organiseMapFit, organiseMarkerStyle, organiseMarkerSvg, organiseMarkerTitle, pickSelection } from '../src/lib/organiseView';
 
-const KEY = 'AIzaSyA-1234567890abcdefghijklmnopqrstu';
+const KEY = 'test-google-maps-key';
 const place = (over: Partial<MapPlace> = {}): MapPlace => ({
   buildingId: 'b1', buildingName: 'ZZ Kings Road House', lat: 51.6, lng: 0.3, fill: '#2563EB', approximate: false, label: 'Group 1',
   items: [{ key: 'k1', jobId: 'j1', title: 'Communal clean', detail: 'due 09/02-11/02 · Group 1' }], ...over,

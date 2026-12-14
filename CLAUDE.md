@@ -464,3 +464,45 @@ Do not build yet:
   explicitly confirmed it for that piece of work.
 - `main` is updated by fast-forwarding it to the tested `dev` commit, only
   when the user asks — no merge commits, no force-pushes.
+
+## 18. Secrets and credentials
+
+Added 2026-12-14 after a Google-API-key-shaped test value was pushed and the
+hosted DEV build was rejected by Netlify's secret scanning. These rules are
+permanent and apply to every change.
+
+- **Never hardcode** real API keys, tokens, passwords, credentials or other
+  secrets in source code, tests, fixtures, documentation, comments or example
+  files (`.env.example` keeps empty values only).
+- **Never copy an actual credential into a test file** - not even one that is
+  restricted to a development environment.
+- **Do not assume a development-only or browser-restricted key is safe to
+  hardcode.** A browser key is public once deployed, but it still belongs in
+  configuration, not in the repository.
+- **Runtime configuration comes from environment variables** (for example
+  `VITE_GOOGLE_MAPS_API_KEY`, `VITE_SUPABASE_URL`, Supabase function secrets).
+  The Google Maps browser key is read only through `VITE_GOOGLE_MAPS_API_KEY`
+  (`src/lib/googleMapsConfig.ts`).
+- **Tests and documentation use obviously fake, non-secret placeholders** such
+  as `test-google-maps-key`. Never use a fake value shaped like a real
+  credential (for example anything starting `AIza`, `eyJ`, `sb_secret_`,
+  `sk-`); deployment scanners treat those as real secrets. When a test needs a
+  credential-shaped value, assemble it at run time (see
+  `tests/secretScan.test.ts`).
+- **Never print secrets** in terminal output, logs, reports or screenshots.
+  When inspecting environment variables, `.env*` files, deployment settings or
+  build output, report only whether a value is present (and, if useful, its
+  length) - never the value itself.
+- **Before every commit or push, scan for credentials:** run
+  `npm run scan:secrets:staged` (exactly what is staged - new AND modified
+  files) and `npm test`, which includes `tests/secretScan.test.ts` (every
+  tracked file plus new files Git would add). `npm run scan:secrets` scans the
+  whole working tree. These checks report file, line and rule only.
+- **Do not bypass** the secret scan, Netlify's secret scanning or any other
+  secret check to force a deployment. Fix the cause instead; if a value is
+  intentionally public by design (a restricted browser key embedded in the
+  built bundle), raise it with the user so they decide the deployment setting.
+- **If a real credential is found in tracked files or Git history,** remove it
+  from the files, tell the user immediately, and assess with them whether the
+  credential must be rotated (consider where it was pushed and who could read
+  it). Do not rewrite Git history without explicit approval.

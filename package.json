@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "node tests/run.mjs"
+    "test": "node tests/run.mjs",
+    "scan:secrets": "node scripts/scan-secrets.mjs",
+    "scan:secrets:staged": "node scripts/scan-secrets.mjs --staged"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.112.4",
