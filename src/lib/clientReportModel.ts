@@ -35,6 +35,15 @@ export interface ClientReportModel {
 }
 
 /** Reused unchanged by both the preview and PDF generation — see ClientReportModel's own doc comment for why this is the one place client-safe fields are picked. */
+/**
+ * The service name shown to a client: the job's own `job_summary`, or '—' when it has none. Never `jobNotes` (internal).
+ * A row without `jobSummaryText` (older cached data) only uses `jobSummary` when it is not just the notes fallback.
+ */
+export function clientJobSummary(job: Pick<JobRow, 'jobSummary' | 'jobSummaryText' | 'jobNotes'>): string {
+  if (job.jobSummaryText !== undefined) return job.jobSummaryText?.trim() || '—';
+  return job.jobNotes != null && job.jobSummary === job.jobNotes ? '—' : job.jobSummary;
+}
+
 export function buildClientReportModel(
   job: JobRow,
   visit: JobVisitSummary,
@@ -47,7 +56,8 @@ export function buildClientReportModel(
   return {
     clientName: job.clientName,
     buildingName: job.buildingName,
-    jobSummary: job.jobSummary,
+    // The job's own summary only - never the internal job notes that `job.jobSummary` falls back to inside the app.
+    jobSummary: clientJobSummary(job),
     visitDateLabel: visit.scheduledDate ? new Date(visit.scheduledDate).toLocaleDateString('en-GB') : 'Date not set',
     workCarriedOut: report.workCarriedOut,
     notes: report.includeNotes ? report.technicianNotes : null,
