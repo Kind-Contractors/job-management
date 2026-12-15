@@ -1,7 +1,18 @@
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { BuildingRow } from '../../domain/types';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { BuildingRow, JobRow } from '../../domain/types';
+import type { BuildingRouting, Capability, PlanningArea, RoutingZone } from '../../domain/routing';
 import { updateBuilding, type BuildingEditFields } from '../../repository/buildingsRepository';
+import { listJobRows } from '../../repository/jobsRepository';
+import { emptyJobRoutingProfile, saveBuildingRouting } from '../../repository/routingRepository';
+import type { AiSuggestion } from '../../repository/routingAiRepository';
+import { useAuth } from '../../auth/AuthProvider';
+import { areaForPostcode, extractUkPostcode, normalisePostcode, zonesForPostcode } from '../../lib/routingData';
+import { aiSuggestionOutcomes, emptyBuildingRouting, sameBuildingFacts, validateBuildingRoutingDraft } from '../../lib/routingForm';
+import { routingKeys, useBuildingRouting, useCapabilities, usePlanningAreas, useRoutingZones } from '../routePlanning/routingQueries';
+import { BuildingRoutingForm, focusAiField, useBuildingRoutingDraft } from '../routePlanning/routingForms';
+import { recordAiOutcomes } from '../routePlanning/routingSave';
+import AiSuggestionsPanel from '../routePlanning/AiSuggestionsPanel';
 
 interface FormState {
   name: string;
@@ -43,14 +54,62 @@ interface BuildingEditorProps {
   onDone: () => void;
 }
 
-/** General building details editor, opened from the Building File header — mirrors JobEditor.tsx's shape exactly. Never touches client_id or building_access (see BuildingAccessEditor.tsx for the latter, kept behind its own reveal-gate). */
+/** The building's routing facts as loaded (null when route planning is not set up in this database). */
+interface RoutingContext {
+  saved: BuildingRouting | null;
+  caps: Capability[];
+  areas: PlanningArea[];
+  zones: RoutingZone[];
+  /** Live jobs at this building - their pending AI suggestions for building facts are reviewed here. */
+  jobs: JobRow[];
+}
+
+/**
+ * General building details editor, opened from the Building File header — mirrors JobEditor.tsx's shape exactly. Also holds the
+ * building's ROUTE PLANNING facts (building_routing: location, opening hours, height limit, routing notes), which every job here
+ * shares and Monthly plan's route planning and the optimiser read. Never touches client_id or building_access (see
+ * BuildingAccessEditor.tsx for the latter, kept behind its own reveal-gate), and never any job's routing details or approval.
+ */
 export default function BuildingEditor({ building, onDone }: BuildingEditorProps) {
+  const routing = useBuildingRouting();
+  const capabilities = useCapabilities();
+  const areas = usePlanningAreas();
+  const zones = useRoutingZones();
+  const jobRows = useQuery({ queryKey: ['jobRows'], queryFn: listJobRows });
+  const queries = [routing, capabilities, areas, zones];
+  const loading = queries.some((q) => q.isLoading);
+  // Route planning tables missing (or unreadable): the building's own fields can still be edited and saved.
+  const ctx: RoutingContext | null = queries.some((q) => q.isError) || loading ? null : {
+    saved: routing.data?.get(building.id) ?? null,
+    caps: capabilities.data ?? [],
+    areas: areas.data ?? [],
+    zones: zones.data ?? [],
+    jobs: (jobRows.data ?? []).filter((j) => j.buildingId === building.id),
+  };
+  // Re-mounted once the routing facts have loaded, so the form starts from the saved values.
+  return <EditorDialog key={loading ? 'loading' : 'ready'} building={building} onDone={onDone} routing={ctx} loading={loading} />;
+}
+
+function EditorDialog({ building, onDone, routing, loading }: BuildingEditorProps & { routing: RoutingContext | null; loading: boolean }) {
   const queryClient = useQueryClient();
+  const { session } = useAuth();
+  const actor = session?.user.email ?? 'manager';
   const [form, setForm] = useState<FormState>(() => formFromBuilding(building));
   const [error, setError] = useState<string | null>(null);
+  // One postcode: the Postcode field below; the routing look-up reads it through the draft.
+  const bd = useBuildingRoutingDraft(routing?.saved ?? emptyBuildingRouting(building.id), building.postcode, actor);
+  const routingChanged = !!routing && !sameBuildingFacts(bd.b, routing.saved ?? emptyBuildingRouting(building.id));
 
   const saveMutation = useMutation({
-    mutationFn: (input: BuildingEditFields) => updateBuilding(building.id, input),
+    mutationFn: async (input: BuildingEditFields) => {
+      const problem = routing ? validateBuildingRoutingDraft(bd.b) : null;
+      if (problem) throw new Error(problem);
+      await updateBuilding(building.id, input);
+      // The building's route planning facts (only when one changed): every job here uses them straight away. No job's
+      // routing details or approval is touched.
+      if (routing && routingChanged) await saveBuildingRouting(bd.b);
+      if (routing && bd.used.size > 0) await recordAiOutcomes(aiSuggestionOutcomes([...bd.used.values()], emptyJobRoutingProfile(''), bd.b, routing.caps), actor);
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['buildingRows'] });
       // Name/address/postcode/invoice details are also denormalized onto
@@ -59,6 +118,7 @@ export default function BuildingEditor({ building, onDone }: BuildingEditorProps
       // Jobs/Schedule/Job Inspector would keep showing the old values until
       // something unrelated happened to refetch jobs.
       queryClient.invalidateQueries({ queryKey: ['jobRows'] });
+      queryClient.invalidateQueries({ queryKey: routingKeys.all });
       onDone();
     },
     onError: (err) => setError(err instanceof Error ? err.message : 'Failed to save building.'),
@@ -71,6 +131,14 @@ export default function BuildingEditor({ building, onDone }: BuildingEditorProps
   const close = () => {
     if (!saveMutation.isPending) onDone();
   };
+
+  const takeSuggestion = (s: AiSuggestion, mode: 'accept' | 'edit') => {
+    bd.takeSuggestion(s, routing?.caps ?? []);
+    if (mode === 'edit') focusAiField('[data-testid="building-editor-routing"]', s.field);
+  };
+  const postcode = normalisePostcode(form.postcode) || extractUkPostcode(form.address);
+  const area = routing ? areaForPostcode(postcode, routing.areas) : null;
+  const inZones = routing ? zonesForPostcode(postcode, routing.zones) : [];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30" data-testid="building-editor-dialog"
@@ -115,7 +183,10 @@ export default function BuildingEditor({ building, onDone }: BuildingEditorProps
             Postcode (optional)
             <input
               value={form.postcode}
-              onChange={(e) => setForm({ ...form, postcode: e.target.value })}
+              onChange={(e) => {
+                setForm({ ...form, postcode: e.target.value });
+                bd.setPostcodeDraft(e.target.value);
+              }}
               className="border border-neutral-300 px-2 py-1 text-[12.5px] text-ink outline-none focus:border-teal"
             />
           </label>
@@ -148,14 +219,48 @@ export default function BuildingEditor({ building, onDone }: BuildingEditorProps
             rows={4}
             className="border border-neutral-300 px-2 py-1 text-[12.5px] text-ink outline-none focus:border-teal"
           />
+          <span className="text-[10.5px] text-neutral-500">For the technicians on site (shown on their job file). Planning-only notes go in Routing notes below.</span>
         </label>
 
-        {error && <div className="text-[11.5px] text-missed-fg">{error}</div>}
+        {/* The building's route planning facts - shared by every job here; jobs keep their own crew, time and equipment. */}
+        <div className="mt-1 border-t border-divider pt-2 text-[12.5px]" data-testid="building-editor-routing">
+          <div className="mb-1 font-heading text-[10.5px] font-semibold tracking-[0.13em] text-neutral-700 uppercase">Route planning · shared by every job here</div>
+          {loading ? (
+            <div className="text-[11.5px] text-neutral-500">Loading route planning details…</div>
+          ) : !routing ? (
+            <div className="text-[11.5px] text-neutral-500" data-testid="building-editor-routing-unavailable">Route planning details are not available here (route planning is not set up). The building details above can still be saved.</div>
+          ) : (
+            <>
+              {routing.jobs.map((j) => (
+                <AiSuggestionsPanel
+                  key={j.id}
+                  jobId={j.id}
+                  capabilities={routing.caps}
+                  actor={actor}
+                  usedIds={new Set(bd.used.keys())}
+                  onUse={takeSuggestion}
+                  only="building"
+                  canAsk={false}
+                  hideWhenEmpty
+                  title={`AI suggestions for the building · from ${j.jobSummary || 'a job'}`}
+                />
+              ))}
+              <BuildingRoutingForm draft={bd} address={form.address} savedPostcode={building.postcode} onError={setError} showPostcode={false} />
+              <div className="mb-1 flex flex-wrap gap-x-4 gap-y-1 text-[11.5px]" data-testid="building-routing-derived">
+                <span><span className="text-neutral-600">Planning area: </span>{area ? <span className="font-semibold text-ink">{area.name}</span> : <span className="text-neutral-500">{postcode ? 'none for this postcode district' : 'needs a postcode'}</span>}</span>
+                <span><span className="text-neutral-600">Charging zones: </span>{inZones.length ? <span className="font-semibold text-ink">{inZones.map((z) => z.name).join(', ')}</span> : <span className="text-neutral-500">none</span>}</span>
+              </div>
+              <div className="text-[10.5px] text-neutral-500">Saving changes here applies to every job at this building straight away and never changes any job&apos;s approval.</div>
+            </>
+          )}
+        </div>
+
+        {error && <div role="alert" className="text-[11.5px] text-missed-fg">{error}</div>}
 
         <div className="mt-1 flex gap-1.5">
           <button
             onClick={() => input && saveMutation.mutate(input)}
-            disabled={!input || saveMutation.isPending}
+            disabled={!input || saveMutation.isPending || loading}
             className="cursor-pointer bg-teal px-2.5 py-1 text-[11px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
           >
             {saveMutation.isPending ? 'Saving…' : 'Save'}

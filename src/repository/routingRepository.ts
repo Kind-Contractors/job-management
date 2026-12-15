@@ -1,6 +1,5 @@
 import { supabase } from '../lib/supabaseClient';
-import { logCurrentUserActivity } from './activityEventsRepository';
-import { normaliseDistrict, normalisePostcode } from '../lib/routingData';
+import { normaliseDistrict } from '../lib/routingData';
 import type {
   PlanningArea,
   BuildingRouting, Capability, CapabilityKind, CrewDay, FieldProvenance, JobRoutingProfile, RoutingSettings, RoutingZone,
@@ -438,18 +437,6 @@ export async function createRoutingZone(z: RoutingZoneInput): Promise<void> {
 export async function updateRoutingZone(id: string, z: RoutingZoneInput): Promise<void> {
   const { error } = await supabase.from('routing_zones').update(zoneRow(z)).eq('id', id);
   fail('save zone', error);
-}
-
-/**
- * Saves a building's postcode into the EXISTING buildings.postcode column (most are empty because the import left the
- * postcode inside the address). Only a valid UK postcode is accepted; nothing else on the building changes.
- */
-export async function setBuildingPostcode(buildingId: string, postcode: string): Promise<void> {
-  const normalised = normalisePostcode(postcode);
-  if (!normalised) throw new Error('That is not a valid UK postcode.');
-  const { error } = await supabase.from('buildings').update({ postcode: normalised }).eq('id', buildingId);
-  fail('save postcode', error);
-  await logCurrentUserActivity('building', buildingId, 'building_postcode_set', normalised);
 }
 
 // ---- planning areas (20261206100000_planning_areas.sql) --------------------------------------------------------------

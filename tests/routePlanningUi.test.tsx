@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 
 import OccurrencesTab from '../src/components/routePlanning/OccurrencesTab';
+import { MemoryRouter } from 'react-router-dom';
 import CrewsTab, { workingDays } from '../src/components/routePlanning/CrewsTab';
 import SetupTab from '../src/components/routePlanning/SetupTab';
 import { routingKeys } from '../src/components/routePlanning/routingQueries';
@@ -39,6 +40,7 @@ test('workingDays: Monday to Saturday only, inclusive of both ends', () => {
 
 test('Occurrences: an occurrence still to plan, what it is missing, and the address postcode marked as unsaved', () => {
   const html = renderToStaticMarkup(
+    <MemoryRouter>
     <OccurrencesTab
       monthLabel="January 2027"
       loading={false}
@@ -49,7 +51,8 @@ test('Occurrences: an occurrence still to plan, what it is missing, and the addr
           neededCount: 1, missing: ['coordinates', 'duration'], readiness: 'missing_data', postcode: 'SW1A 1AA', postcodeFromAddress: true,
         } as Partial<RoutePlanningRow>),
       ]}
-    />,
+    />
+    </MemoryRouter>,
   );
   assert.match(html, /Flair House/);
   assert.match(html, /SW1A 1AA/);
@@ -60,7 +63,7 @@ test('Occurrences: an occurrence still to plan, what it is missing, and the addr
 });
 
 test('Occurrences: an empty month says so', () => {
-  const html = renderToStaticMarkup(<OccurrencesTab monthLabel="January 2027" loading={false} onEdit={() => {}} rows={[]} />);
+  const html = renderToStaticMarkup(<MemoryRouter><OccurrencesTab monthLabel="January 2027" loading={false} onEdit={() => {}} rows={[]} /></MemoryRouter>);
   assert.match(html, /Nothing is due in January 2027/);
 });
 

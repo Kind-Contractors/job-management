@@ -131,7 +131,7 @@ async function extract(db: SupabaseClient, body: Record<string, unknown>) {
   // Read ONLY the allowlisted columns (plus the building name, used for the test-record check and never sent).
   const { data: job, error: jobError } = await db
     .from('jobs')
-    .select('id, job_summary, job_type, frequency_type, job_notes, lifecycle_status, buildings ( name, extra_requirements ), schedules ( notes )')
+    .select('id, building_id, job_summary, job_type, frequency_type, job_notes, lifecycle_status, buildings ( name, extra_requirements ), schedules ( notes )')
     .eq('id', jobId)
     .maybeSingle();
   if (jobError) throw new Error(`Could not read the job: ${jobError.message}`);
@@ -148,6 +148,9 @@ async function extract(db: SupabaseClient, body: Record<string, unknown>) {
     .order('scheduled_date', { ascending: false })
     .limit(5);
   if (visitsError) throw new Error(`Could not read reports: ${visitsError.message}`);
+  // The building's routing notes only - never building_access (key safes, keyholders, parking) or anything else.
+  const { data: routing, error: routingError } = await db.from('building_routing').select('notes').eq('building_id', job.building_id).maybeSingle();
+  if (routingError) throw new Error(`Could not read the building's routing notes: ${routingError.message}`);
   const { data: caps, error: capsError } = await db.from('capabilities').select('code, label, kind').eq('is_active', true).order('code');
   if (capsError) throw new Error(`Could not read the equipment list: ${capsError.message}`);
 
@@ -158,6 +161,7 @@ async function extract(db: SupabaseClient, body: Record<string, unknown>) {
     job_notes: job.job_notes,
     schedule_notes: one(job.schedules as { notes: string | null } | null)?.notes ?? null,
     extra_requirements: building?.extra_requirements ?? null,
+    building_routing_notes: (routing as { notes: string | null } | null)?.notes ?? null,
     reports: (visits ?? []).map((v) => one(v.reports as { work_carried_out: string | null; technician_notes: string | null } | null)).filter((r): r is NonNullable<typeof r> => !!r),
   };
   const sources = buildSources(record, { includeJobNotes: Deno.env.get('GEMINI_INCLUDE_JOB_NOTES') === 'true' });

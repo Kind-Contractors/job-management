@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { listBuildingHistory, listBuildingPhotos, listBuildingRows } from '../repository/buildingsRepository';
 import { listHistoricalJobRows, listJobRows } from '../repository/jobsRepository';
 import { listContactsForClient } from '../repository/contactsRepository';
+import { listTechnicians } from '../repository/techniciansRepository';
 import { signReportPhotoUrls } from '../repository/reportsRepository';
 import JobInspectorDrawer from '../components/jobs/JobInspectorDrawer';
 import JobCreator from '../components/jobs/JobCreator';
@@ -17,6 +18,7 @@ import { defaultRecipientProblem } from '../lib/xeroLinkStatus';
 import { contactInitials, REPORT_DEFAULT_PROBLEM, reportDefaultSummary } from '../lib/contactDisplay';
 import { buildingReports } from '../lib/buildingReports';
 import BuildingInvoicesPanel from '../components/buildings/BuildingInvoicesPanel';
+import BuildingRoutingSection from '../components/buildings/BuildingRoutingSection';
 import Breadcrumbs from '../components/shell/Breadcrumbs';
 import ScrollableList from '../components/shared/ScrollableList';
 import { ACCOUNTS_ONLY_BADGE, MAIN_CONTACT_BADGE } from '../components/contacts/contactBadgeStyles';
@@ -57,7 +59,8 @@ export default function BuildingFilePage() {
   // scrolling past it to reach.
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [revealed, setRevealed] = useState(false);
-  const [editingBuilding, setEditingBuilding] = useState(false);
+  // A link can open Edit building directly (?edit=building - e.g. from Route planning › Setup › Building locations).
+  const [editingBuilding, setEditingBuilding] = useState(() => searchParams.get('edit') === 'building');
   const [changingClient, setChangingClient] = useState(false);
   const [clientNotice, setClientNotice] = useState<string | null>(null);
   const [editingAccess, setEditingAccess] = useState(false);
@@ -81,6 +84,8 @@ export default function BuildingFilePage() {
   } = useQuery({ queryKey: ['jobRows'], queryFn: listJobRows });
   // Completed, lost and cancelled jobs (same query and cache as Historical jobs): their reports stay downloadable here.
   const historicalJobs = useQuery({ queryKey: ['historicalJobRows'], queryFn: listHistoricalJobRows });
+  // Operatives for the routing details (preferred operative); the same cached list the rest of the app uses.
+  const { data: technicians = [] } = useQuery({ queryKey: ['technicians'], queryFn: listTechnicians, enabled: tab === 'site' });
   const clientId = buildings.find((b) => b.id === buildingId)?.clientId;
   const {
     data: contacts = [],
@@ -176,6 +181,15 @@ export default function BuildingFilePage() {
   const invoiceDefaultProblem = defaultRecipientProblem(building.defaultRecipient, contacts);
   const invoiceDefaultContact = building.defaultRecipient ? (contacts.find((c) => c.id === building.defaultRecipient!.contactId) ?? null) : null;
   const selectedJob = jobRows.find((j) => j.id === selectedJobId);
+  // Routing & planning's "Edit building" opens the same Edit building dialog as the header (the building's shared routing facts live there).
+  const openBuildingEditor = () => setEditingBuilding(true);
+  // Closing also drops ?edit=building, so a refresh or Back does not open the dialog again.
+  const closeBuildingEditor = () => {
+    setEditingBuilding(false);
+    if (searchParams.has('edit')) {
+      setSearchParams((params) => { const updated = new URLSearchParams(params); updated.delete('edit'); return updated; }, { replace: true });
+    }
+  };
 
   const accessFields: [string, string | null][] = building.access
     ? [
@@ -293,7 +307,7 @@ export default function BuildingFilePage() {
       </div>
 
       {/* A dialog over the page (name, postcode, address, invoice details, site instructions). */}
-      {editingBuilding && <BuildingEditor building={building} onDone={() => setEditingBuilding(false)} />}
+      {editingBuilding && <BuildingEditor building={building} onDone={closeBuildingEditor} />}
 
       {changingClient && (
         <div className="mt-4">
@@ -406,6 +420,10 @@ export default function BuildingFilePage() {
                 </>
               )}
             </div>
+
+            {/* The building's routing facts and each live job's routing details - the one place they are kept (read by
+                Route planning and the optimiser). Linked to from Route planning as ?tab=site&job=…#routing. */}
+            <BuildingRoutingSection building={building} jobs={buildingJobs} technicians={technicians} focusJobId={searchParams.get('job')} onEditBuilding={openBuildingEditor} />
 
             <BuildingReportsPanel
               buildingId={building.id}

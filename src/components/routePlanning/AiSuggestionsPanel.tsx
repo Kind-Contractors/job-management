@@ -11,6 +11,17 @@ interface AiSuggestionsPanelProps {
   /** Suggestions already used in the form (not yet saved). */
   usedIds: Set<string>;
   onUse: (s: AiSuggestion, mode: 'accept' | 'edit') => void;
+  /**
+   * Show only the job's own facts or only the building's (height limit, opening hours). Default: all. Building Details shows
+   * job facts in the job's Routing details and building facts in Edit building, so a value is never offered in two places.
+   */
+  only?: 'job' | 'building';
+  /** The "Suggest from the job's text" button (default shown). */
+  canAsk?: boolean;
+  /** Render nothing when there is nothing pending to show (default false). */
+  hideWhenEmpty?: boolean;
+  /** A heading instead of "AI suggestions" (e.g. which job they came from). */
+  title?: string;
 }
 
 export const aiKey = (jobId: string) => ['routing', 'ai', jobId] as const;
@@ -22,7 +33,7 @@ const CONFIDENCE_CLASS = { high: 'border-done text-done-fg', medium: 'border-due
  * the manager accepts it (fills the form), edits it (fills the form to change before saving) or rejects it. Nothing is
  * saved to the job's routing details until the form itself is saved.
  */
-export default function AiSuggestionsPanel({ jobId, capabilities, actor, usedIds, onUse }: AiSuggestionsPanelProps) {
+export default function AiSuggestionsPanel({ jobId, capabilities, actor, usedIds, onUse, only, canAsk = true, hideWhenEmpty = false, title }: AiSuggestionsPanelProps) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -48,33 +59,39 @@ export default function AiSuggestionsPanel({ jobId, capabilities, actor, usedIds
     onError: (e) => setError(e instanceof Error ? e.message : 'Could not reject it.'),
   });
 
-  const pending = query.data?.pending ?? [];
+  const BUILDING_FIELDS: AiSuggestion['field'][] = ['vehicle_height_limit_m', 'site_access_hours'];
+  const inScope = (x: AiSuggestion) => !only || (only === 'building') === BUILDING_FIELDS.includes(x.field);
+  const allPending = query.data?.pending ?? [];
+  const pending = allPending.filter(inScope);
+  /** Pending building-level suggestions left out of a job-only panel (reviewed in Edit building). */
+  const elsewhere = only === 'job' ? allPending.filter((x) => !inScope(x) && isUsable(x)).length : 0;
   const usable = pending.filter(isUsable);
   const notFound = pending.filter((s) => !isUsable(s));
   const lastRun = query.data?.runs[0];
   /** Evidence only from past reports = what happened on earlier visits, not a requirement the job itself states. */
   const fromReportsOnly = (x: AiSuggestion) => x.evidence.length > 0 && x.evidence.every((e) => e.source.startsWith('reports.'));
   const groups = [
-    { key: 'stated', title: 'From the job\u2019s own text', note: 'what the job description, schedule notes or site instructions say', items: usable.filter((x) => !fromReportsOnly(x)) },
+    { key: 'stated', title: 'From the job\u2019s own text', note: 'what the job description, schedule notes, site instructions or building routing notes say', items: usable.filter((x) => !fromReportsOnly(x)) },
     { key: 'observed', title: 'Seen in past reports', note: 'what happened on earlier visits - an observation, not a requirement', items: usable.filter(fromReportsOnly) },
   ].filter((g) => g.items.length > 0);
   const readLine = lastRun?.status === 'succeeded' ? lastRun.inputFields.map((f) => SOURCE_LABEL[f] ?? f).join(', ') || 'nothing' : null;
 
+  if (hideWhenEmpty && usable.length === 0) return null;
   return (
-    <section className="mb-4 border border-neutral-300 bg-neutral-50 p-2.5" data-testid="ai-suggestions">
+    <section className="mb-4 border border-neutral-300 bg-neutral-50 p-2.5" data-testid="ai-suggestions" data-only={only ?? 'all'}>
       <div className="flex items-center gap-2">
-        <h3 className="font-heading text-[11px] font-semibold tracking-[0.12em] text-neutral-700 uppercase">AI suggestions</h3>
-        <button
+        <h3 className="font-heading text-[11px] font-semibold tracking-[0.12em] text-neutral-700 uppercase">{title ?? 'AI suggestions'}</h3>
+        {canAsk && <button
           type="button"
           disabled={ask.isPending}
           onClick={() => ask.mutate()}
           className="ml-auto cursor-pointer border border-teal px-2.5 py-1 text-[11.5px] font-semibold text-teal-700 hover:bg-teal-100 disabled:opacity-50"
         >
           {ask.isPending ? 'Reading the job’s text…' : pending.length ? 'Ask again' : 'Suggest from the job’s text'}
-        </button>
+        </button>}
       </div>
       <div className="mt-1 text-[11px] text-neutral-500">
-        Reads only the job description, schedule notes, site instructions and recent approved reports - never access codes, contacts, addresses or prices. Every suggestion quotes the words it came from.
+        Reads only the job description, schedule notes, site instructions, the building&apos;s routing notes and recent approved reports - never access codes, contacts, addresses or prices. Every suggestion quotes the words it came from.
       </div>
       {error && <div role="alert" className="mt-1.5 text-[11.5px] text-missed-fg">{error}</div>}
       {notice && !error && <div role="status" className="mt-1.5 text-[11.5px] text-neutral-700">{notice}</div>}
@@ -147,6 +164,11 @@ export default function AiSuggestionsPanel({ jobId, capabilities, actor, usedIds
             ))}
           </ul>
         </details>
+      )}
+      {elsewhere > 0 && (
+        <div className="mt-1.5 text-[11px] text-neutral-600" data-testid="ai-building-elsewhere">
+          {elsewhere} suggestion{elsewhere === 1 ? '' : 's'} for the building (height limit or opening hours) {elsewhere === 1 ? 'is' : 'are'} reviewed in Edit building.
+        </div>
       )}
       {usedIds.size > 0 && <div className="mt-1.5 text-[11px] text-due-fg">Suggestions in the form are not saved until you press Save.</div>}
     </section>

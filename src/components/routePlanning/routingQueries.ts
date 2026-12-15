@@ -31,15 +31,17 @@ export const routingKeys = {
  * after a reload and broke the view).
  */
 const NO_PERSIST = { persist: false } as const;
+/** A missing routing table (route planning not set up in this database) will not appear on a retry: fail at once. */
+const RETRY_UNLESS_NOT_SET_UP = (count: number, error: unknown) => !isRoutingNotSetUp(error) && count < 3;
 
 export const useRoutingSettings = () => useQuery({ queryKey: routingKeys.settings, queryFn: getRoutingSettings, meta: NO_PERSIST });
-export const useCapabilities = () => useQuery({ queryKey: routingKeys.capabilities, queryFn: listCapabilities, meta: NO_PERSIST });
+export const useCapabilities = () => useQuery({ queryKey: routingKeys.capabilities, queryFn: listCapabilities, meta: NO_PERSIST, retry: RETRY_UNLESS_NOT_SET_UP });
 export const useVans = () => useQuery({ queryKey: routingKeys.vans, queryFn: listVans, meta: NO_PERSIST });
 export const useTechnicianCapabilities = () => useQuery({ queryKey: routingKeys.technicianCapabilities, queryFn: listTechnicianCapabilities, meta: NO_PERSIST });
-export const usePlanningAreas = () => useQuery({ queryKey: routingKeys.areas, queryFn: listPlanningAreas, meta: NO_PERSIST });
-export const useRoutingZones = () => useQuery({ queryKey: routingKeys.zones, queryFn: listRoutingZones, meta: NO_PERSIST });
-export const useJobRoutingProfiles = () => useQuery({ queryKey: routingKeys.profiles, queryFn: listJobRoutingProfiles, meta: NO_PERSIST });
-export const useBuildingRouting = () => useQuery({ queryKey: routingKeys.buildingRouting, queryFn: listBuildingRouting, meta: NO_PERSIST });
+export const usePlanningAreas = () => useQuery({ queryKey: routingKeys.areas, queryFn: listPlanningAreas, meta: NO_PERSIST, retry: RETRY_UNLESS_NOT_SET_UP });
+export const useRoutingZones = () => useQuery({ queryKey: routingKeys.zones, queryFn: listRoutingZones, meta: NO_PERSIST, retry: RETRY_UNLESS_NOT_SET_UP });
+export const useJobRoutingProfiles = () => useQuery({ queryKey: routingKeys.profiles, queryFn: listJobRoutingProfiles, meta: NO_PERSIST, retry: RETRY_UNLESS_NOT_SET_UP });
+export const useBuildingRouting = () => useQuery({ queryKey: routingKeys.buildingRouting, queryFn: listBuildingRouting, meta: NO_PERSIST, retry: RETRY_UNLESS_NOT_SET_UP });
 export const useCrewDays = (from: string, to: string) => useQuery({ queryKey: routingKeys.crewDays(from, to), queryFn: () => listCrewDays(from, to), meta: NO_PERSIST });
 
 /** True when an error means the routing tables are not in this database yet (migration not applied). */
@@ -66,7 +68,7 @@ export const usePlanRevisions = (planId: string | null) =>
   useQuery({ queryKey: ['routing', 'revisions', planId], queryFn: () => listPlanRevisions(planId!), enabled: !!planId, meta: NO_PERSIST });
 
 /**
- * Postcodes a look-up this session came back "not found" for, shared by Building locations and Organise so neither says
+ * Postcodes a look-up this session came back "not found" for, read by Building locations and Organise so neither says
  * "can be looked up" about a postcode the service has already refused. Kept in memory only (not under ['routing'], so a
  * planner refresh does not clear it; a page reload does, and the next look-up asks again).
  */

@@ -26,6 +26,8 @@ import {
   type MonthlyPlanKind,
 } from '../lib/monthlyPlan';
 import MonthlyPlanRow, { MONTHLY_PLAN_COLUMNS } from '../components/monthlyPlan/MonthlyPlanRow';
+import { useBuildingRouting, useJobRoutingProfiles } from '../components/routePlanning/routingQueries';
+import { readinessText, routingDetailsHref, routingReadiness } from '../lib/routingForm';
 import JobInspectorDrawer from '../components/jobs/JobInspectorDrawer';
 import JobCreator from '../components/jobs/JobCreator';
 import BandToggle from '../components/shared/BandToggle';
@@ -89,6 +91,17 @@ export default function MonthlyPlanPage() {
 
   const { data: allRows = [], isLoading, isError, error } = useQuery({ queryKey: ['jobRows'], queryFn: listJobRows });
   const { data: technicians = [] } = useQuery({ queryKey: ['technicians'], queryFn: listTechnicians });
+  // Route-planning readiness for rows still to book: what the building or the job still needs before route planning can
+  // use it, linking to Building Details › Routing & planning. Read-only, the same cached records Route planning reads; when
+  // they cannot be loaded (route planning not set up) the rows simply show no hint.
+  const routingProfiles = useJobRoutingProfiles();
+  const buildingRouting = useBuildingRouting();
+  const routingHint = (entry: MonthlyPlanEntry) => {
+    if (!routingProfiles.isSuccess || !buildingRouting.isSuccess) return null;
+    if (entry.kind !== 'due_no_date' && entry.kind !== 'carried_over') return null;
+    const text = readinessText(routingReadiness(routingProfiles.data.get(entry.job.id), buildingRouting.data.get(entry.job.buildingId)));
+    return text ? { text, href: routingDetailsHref(entry.job.buildingId, entry.job.id) } : null;
+  };
 
   const rows = useMemo(
     () => allRows.filter((j) => (division === 'Both' || j.division === division) && matchesJobSearch(j, q)),
@@ -381,6 +394,7 @@ export default function MonthlyPlanPage() {
                       technicians={technicians}
                       onOpenJob={openJob}
                       onSetSchedule={setSchedulingJobId}
+                      routingHint={routingHint(byJobId.get(block.job.id)!)}
                     />
                   )
                 ),

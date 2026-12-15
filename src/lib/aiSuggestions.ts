@@ -24,6 +24,7 @@ export const SOURCE_LABEL: Record<string, string> = {
   'jobs.job_notes': 'Job notes',
   'schedules.notes': 'Schedule notes',
   'buildings.extra_requirements': 'Site instructions',
+  'building_routing.notes': 'Building routing notes',
   'reports.work_carried_out': 'Report: work carried out',
   'reports.technician_notes': 'Report: technician notes',
 };

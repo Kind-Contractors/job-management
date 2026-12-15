@@ -2,8 +2,10 @@
 // network) so the Edge Function and the Node tests use exactly the same rules.
 //
 // ALLOWLIST, not masking: the payload is BUILT from the fields named in ALLOWED_SOURCES and nothing else. Building access
-// (key safes, keyholders, parking, fob rules), addresses, postcodes, client and contact records, prices, technician names,
-// issues, photos and internal status notes are never read into it. The allowlisted free text is additionally scrubbed of
+// (building_access: key safes, keyholders, parking, fob rules), addresses, postcodes, client and contact records, prices,
+// technician names, issues, photos and internal status notes are never read into it. The building's routing notes
+// (building_routing.notes - planning text the manager writes on Building Details, e.g. "loading bay round the back") are
+// allowed like the site instructions. The allowlisted free text is additionally scrubbed of
 // anything that looks like an e-mail address, a phone number or a door/key code, in case one was typed into it.
 //
 // NEVER INVENT: every value Gemini returns must quote, word for word, the text it came from. A value without such a quote,
@@ -47,6 +49,7 @@ export const ALLOWED_SOURCES = [
   'jobs.job_notes',
   'schedules.notes',
   'buildings.extra_requirements',
+  'building_routing.notes',
   'reports.work_carried_out',
   'reports.technician_notes',
 ] as const;
@@ -101,6 +104,8 @@ export interface ExtractionRecord {
   job_notes: string | null;
   schedule_notes: string | null;
   extra_requirements: string | null;
+  /** building_routing.notes for the job's building (optional: absent when the building has no routing record). */
+  building_routing_notes?: string | null;
   /** Most recent approved reports first; at most 5 are used. */
   reports: { work_carried_out: string | null; technician_notes: string | null }[];
 }
@@ -132,6 +137,7 @@ export function buildSources(record: ExtractionRecord, opts: { includeJobNotes: 
   if (opts.includeJobNotes) add('jobs.job_notes', record.job_notes);
   add('schedules.notes', record.schedule_notes);
   add('buildings.extra_requirements', record.extra_requirements);
+  add('building_routing.notes', record.building_routing_notes);
   record.reports.slice(0, MAX_REPORTS).forEach((r, i) => {
     add(`reports.work_carried_out#${i + 1}`, r.work_carried_out);
     add(`reports.technician_notes#${i + 1}`, r.technician_notes);

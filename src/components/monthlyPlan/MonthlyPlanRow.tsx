@@ -19,6 +19,7 @@
 // STYLING is the house language, not a second one: square corners, 1px hairlines, Barlow via `font-heading`,
 // and the same dot + uppercase status chip StatusPill uses (CLAUDE.md section 4).
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { JobVisitSummary, Technician } from '../../domain/types';
 import { createVisit } from '../../repository/techniciansRepository';
@@ -36,6 +37,8 @@ export interface MonthlyPlanRowProps {
   onOpenJob: (jobId: string, presetDate?: string) => void;
   /** Opens the focused Set-a-schedule modal. Only the no-schedule row uses it; everything else opens the drawer. */
   onSetSchedule: (jobId: string) => void;
+  /** What route planning still needs for this job (building or job facts), with a link to Building Details. Optional. */
+  routingHint?: { text: string; href: string } | null;
 }
 
 /** "Anna", "Anna +2", or null — JobVisitSummary already carries the names, so no lookup is needed. */
@@ -58,7 +61,7 @@ const KIND_BADGE: Record<MonthlyPlanEntry['kind'], { label: string; fg: string; 
   no_schedule: { label: 'No schedule', fg: 'text-neutral-600', dot: 'bg-transparent', border: 'border-neutral-400', bg: 'bg-transparent' },
 };
 
-export default function MonthlyPlanRow({ entry, technicians, onOpenJob, onSetSchedule }: MonthlyPlanRowProps) {
+export default function MonthlyPlanRow({ entry, technicians, onOpenJob, onSetSchedule, routingHint }: MonthlyPlanRowProps) {
   const queryClient = useQueryClient();
   const { job } = entry;
   // Empty when the schedule names no day for this month, rather than the 1st: substituting a date the schedule
@@ -134,6 +137,11 @@ export default function MonthlyPlanRow({ entry, technicians, onOpenJob, onSetSch
           <div className="mt-0.5 text-[11px] text-missed-fg" data-testid="overdue-chip">
             {overdue}
           </div>
+        )}
+        {routingHint && (
+          <Link to={routingHint.href} className="mt-0.5 block truncate text-[11px] text-due-fg hover:underline" data-testid="routing-hint" title="Open the building's routing details">
+            Route planning: {routingHint.text}
+          </Link>
         )}
       </div>
 

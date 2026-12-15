@@ -1,5 +1,7 @@
+import { Link } from 'react-router-dom';
 import type { RoutePlanningRow } from '../../lib/routePlanningRows';
-import { MISSING_LABEL, PROBLEM_LABEL, readinessCounts } from '../../lib/routePlanningRows';
+import { PROBLEM_LABEL, readinessCounts } from '../../lib/routePlanningRows';
+import { missingFactsText, routingDetailsHref } from '../../lib/routingForm';
 import type { OccurrenceStatus } from '../../lib/occurrences';
 
 const READINESS: Record<RoutePlanningRow['readiness'], { label: string; className: string }> = {
@@ -76,7 +78,7 @@ export default function OccurrencesTab({ rows: unsorted, loading, monthLabel, on
                 </div>
                 {r.problem && <div className="mt-0.5 text-[11.5px] text-missed-fg">{PROBLEM_LABEL[r.problem]}</div>}
                 {!r.problem && r.missing.length > 0 && r.neededCount > 0 && (
-                  <div className="mt-0.5 text-[11.5px] text-missed-fg">Missing: {r.missing.map((m) => MISSING_LABEL[m]).join(', ')}</div>
+                  <div className="mt-0.5 text-[11.5px] text-missed-fg" data-testid="route-occurrence-missing">Missing - {missingFactsText(r.missing)}</div>
                 )}
                 {r.unmatchedVisitIds.length > 0 && (
                   <div className="mt-0.5 text-[11.5px] text-neutral-600">{r.unmatchedVisitIds.length} other visit(s) this month not matched to a due date</div>
@@ -94,9 +96,14 @@ export default function OccurrencesTab({ rows: unsorted, loading, monthLabel, on
                 ))}
               </div>
               <span className={`border px-2 py-0.5 text-[11px] font-semibold ${READINESS[r.readiness].className}`}>{READINESS[r.readiness].label}</span>
-              <button onClick={() => onEdit(r.job.id)} className="cursor-pointer border border-neutral-300 px-2.5 py-1 text-[12px] text-ink hover:bg-neutral-100">
-                Routing details
-              </button>
+              <div className="flex flex-col items-end gap-0.5">
+                <button onClick={() => onEdit(r.job.id)} className="cursor-pointer border border-neutral-300 px-2.5 py-1 text-[12px] text-ink hover:bg-neutral-100">
+                  Routing details
+                </button>
+                <Link to={routingDetailsHref(r.job.buildingId, r.job.id)} className="text-[11px] text-teal-700 hover:underline" data-testid="route-occurrence-open-building">
+                  Open building ›
+                </Link>
+              </div>
             </li>
           ))}
         </ul>

@@ -20,6 +20,9 @@ const world = {
   role: 'manager', active: true,
   job: null as any,
   reports: [] as any[],
+  /** The job's building's building_routing row (only `notes` may ever be read for Gemini). */
+  buildingRouting: null as any,
+  tablesRead: [] as string[],
   caps: [{ code: 'water_fed_pole', label: 'Water-fed pole', kind: 'equipment' }],
   runs: [] as any[],
   suggestions: [] as any[],
@@ -44,11 +47,13 @@ function reset() {
   });
   world.role = 'manager'; world.active = true;
   world.job = {
-    id: JOB, job_summary: 'Windows - needs two operatives and the water-fed pole', job_type: 'window_cleaning', frequency_type: 'monthly',
+    id: JOB, building_id: 'b-1', job_summary: 'Windows - needs two operatives and the water-fed pole', job_type: 'window_cleaning', frequency_type: 'monthly',
     job_notes: 'INTERNAL NOTE: client slow to pay', lifecycle_status: 'active',
     buildings: { name: 'ZZ Test House', extra_requirements: 'Key safe code 4821 by the door. Car park height barrier 2.1m.' },
     schedules: { notes: null },
   };
+  world.buildingRouting = null;
+  world.tablesRead = [];
   world.reports = [{ scheduled_date: '2026-11-01', reports: { review_status: 'approved', work_carried_out: 'Done. Call 07700 900123 if late.', technician_notes: null } }];
   world.runs = []; world.suggestions = []; world.gemini = []; world.unexpected = [];
   world.geminiReplies = [answer(goodAnswer)];
@@ -59,7 +64,9 @@ function table(name: string, method: string, url: URL, body: any, wantsObject: b
   const eq = (k: string) => p.get(k)?.replace(/^eq\./, '');
   const out = (rows: any[]) => (wantsObject ? (rows.length ? json(200, rows[0]) : json(406, { code: 'PGRST116', message: 'no rows' })) : json(200, rows));
   const maybe = (rows: any[]) => (wantsObject ? json(200, rows[0] ?? null) : json(200, rows));
+  world.tablesRead.push(`${name}?${p.get('select') ?? ''}`);
   if (name === 'app_users') return json(200, { role: world.role, is_active: world.active });
+  if (name === 'building_routing') return maybe(world.buildingRouting && eq('building_id') === world.buildingRouting.building_id ? [world.buildingRouting] : []);
   if (name === 'jobs') return maybe(eq('id') === world.job?.id ? [world.job] : []);
   if (name === 'visits') return json(200, world.reports);
   if (name === 'capabilities') return json(200, world.caps);
@@ -274,4 +281,25 @@ test('A bad request is never retried on the fallback model', async () => {
   world.geminiReplies = [() => json(400, { error: { message: 'bad' } })];
   await extract();
   assert.equal(world.gemini.length, 1);
+});
+
+test('BUILDING ROUTING NOTES: read for the job\u2019s own building (notes only), scrubbed, sent and listed as read; building access is never read', async () => {
+  world.buildingRouting = { building_id: 'b-1', notes: 'Loading bay round the back. Gate code 7734 at night. Call 07700 900456.' };
+  const r = await extract();
+  assert.equal(r.status, 200, JSON.stringify(r.out));
+  const sent = JSON.stringify(world.gemini[0].body);
+  assert.match(sent, /building_routing\.notes/);
+  assert.match(sent, /Loading bay round the back/);
+  assert.doesNotMatch(sent, /7734|07700 900456/, 'codes and phone numbers are scrubbed');
+  assert.ok(world.runs[0].input_fields.includes('building_routing.notes'));
+  const routingReads = world.tablesRead.filter((t) => t.startsWith('building_routing?'));
+  assert.deepEqual(routingReads, ['building_routing?notes'], 'only the notes column is read');
+  assert.ok(!world.tablesRead.some((t) => t.startsWith('building_access')), 'building_access is never read');
+});
+
+test('BUILDING ROUTING NOTES: no routing record (or empty notes) - nothing extra is sent and the extraction works as before', async () => {
+  const r = await extract();
+  assert.equal(r.status, 200);
+  assert.ok(!world.runs[0].input_fields.includes('building_routing.notes'));
+  assert.doesNotMatch(JSON.stringify(world.gemini[0].body), /building_routing\.notes/);
 });

@@ -110,3 +110,15 @@ test('model pinning: aliases, previews and experiments are refused', () => {
   assert.ok(isPinnedModel('gemini-4-hydrogen'));
   for (const m of ['gemini-flash-latest', 'gemini-3-flash-preview', 'gemini-exp-1206', 'bad model']) assert.equal(isPinnedModel(m), false, m);
 });
+
+test('BUILDING ROUTING NOTES: an allowlisted, scrubbed source after the site instructions; absent or empty notes add nothing', () => {
+  const withNotes = buildSources(record({ building_routing_notes: 'Van must not block the barrier. Keysafe 4471 behind the bins.' }), { includeJobNotes: false });
+  const notes = withNotes.find((s) => s.source === 'building_routing.notes');
+  assert.ok(notes, 'sent');
+  assert.match(notes!.text, /Van must not block the barrier/);
+  assert.doesNotMatch(notes!.text, /4471/, 'a key safe code is scrubbed');
+  const order = withNotes.map((s) => s.source);
+  assert.ok(order.indexOf('building_routing.notes') === order.indexOf('buildings.extra_requirements') + 1);
+  assert.ok(!buildSources(record({ building_routing_notes: '   ' }), { includeJobNotes: false }).some((s) => s.source === 'building_routing.notes'));
+  assert.ok(!buildSources(record(), { includeJobNotes: false }).some((s) => s.source === 'building_routing.notes'));
+});

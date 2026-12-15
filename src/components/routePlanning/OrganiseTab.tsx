@@ -490,7 +490,7 @@ export default function OrganiseTab({ rows, buildings, loading, monthLabel, rang
               </section>
             ))
           )}
-          {shown.visits.length === 0 && <div className="border border-neutral-300 bg-white p-3 text-[12px] text-neutral-600">No visits this month can go on the map yet - locate buildings in Setup &gt; Building locations.</div>}
+          {shown.visits.length === 0 && <div className="border border-neutral-300 bg-white p-3 text-[12px] text-neutral-600">No visits this month can go on the map yet - set building locations in Building Details &gt; Edit building (Setup &gt; Building locations lists the buildings without one).</div>}
           {notGroupableByKind.length > 0 && (
             <section className="border border-missed/40 bg-white" data-testid="organise-unmapped">
               <div className="border-b border-divider px-2 py-1.5 text-[12px] font-semibold text-missed-fg">Cannot be grouped ({shown.notGroupable.length})</div>
