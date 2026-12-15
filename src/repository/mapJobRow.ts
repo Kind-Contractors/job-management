@@ -440,6 +440,7 @@ export function mapJobRow(row: SupabaseJobRecord): JobRow {
     id: row.id,
     buildingId: row.building_id,
     jobSummary: row.job_summary ?? row.job_notes ?? '—',
+    jobSummaryText: row.job_summary,
     jobNotes: row.job_notes,
     division: row.job_type === 'specialist' ? 'Specialist' : 'General',
     frequency,
