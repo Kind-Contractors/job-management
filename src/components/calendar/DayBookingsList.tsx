@@ -314,8 +314,8 @@ export default function DayBookingsList({
             <div role="alertdialog" aria-label="Order by time" className="border border-teal bg-teal-100/50 p-2 text-[11.5px] text-ink">
               <div>
                 This rearranges the whole day's order, for every technician: items with a time go first, earliest first; items
-                without a time follow in their current order. Items Schedule does not show (from jobs that have ended or are on
-                hold) keep their place. No times, dates or technicians are changed.
+                without a time follow in their current order. Anything booked since this day was opened keeps its place. No
+                times, dates or technicians are changed.
               </div>
               <div className="mt-1.5 flex gap-1.5">
                 <button
