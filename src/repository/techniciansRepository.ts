@@ -83,16 +83,17 @@ function mapWeekVisitRow(row: WeekVisitRow): WeekVisit {
 }
 
 /**
- * Every visit that is part of one date's running order as the DATABASE counts it (set_day_order): every visit not
- * cancelled, whatever its job's status. Unlike listVisitsForRange (Schedule's view), visits of jobs that are no longer
- * active are included - Schedule does not show them, but they still hold a place in the day (and technicians see them).
+ * Every visit that is part of one date's running order exactly as the DATABASE counts it in set_day_order (current
+ * definition: 20261008100000_cancel_job_work.sql): not cancelled AND its job is active. Visits of jobs that are no longer
+ * active are not part of the order (set_day_order refuses a list that contains them), so they are not read here either.
  */
 async function listDayOrderVisits(dateISO: string): Promise<WeekVisit[]> {
   const { data, error } = await supabase
     .from('visits')
-    .select('id, job_id, technician_id, scheduled_date, status, sort_order, created_at, start_time, end_time, visit_technicians ( technician_id )')
+    .select('id, job_id, technician_id, scheduled_date, status, sort_order, created_at, start_time, end_time, visit_technicians ( technician_id ), jobs!inner ( lifecycle_status )')
     .eq('scheduled_date', dateISO)
-    .neq('status', 'cancelled');
+    .neq('status', 'cancelled')
+    .eq('jobs.lifecycle_status', 'active');
 
   if (error) {
     throw new Error(`Failed to load the day's visits: ${error.message}`);
@@ -358,9 +359,10 @@ export async function setDayOrder(dateISO: string, items: DayItem[]): Promise<vo
 /**
  * Saves a day's running order after a change made on screen (up/down, "Order by time", or a drag in the grid).
  *
- * `seen`: the items that were on screen, in the order shown. `ordered`: the same items in their new order. Schedule does
- * not show everything on a day (visits of jobs that are no longer active), so the whole day is read fresh first and the
- * new order is applied to the on-screen items only: every other item keeps its exact place (mergeVisibleOrder). The
+ * `seen`: the items that were on screen, in the order shown. `ordered`: the same items in their new order. The day is
+ * read fresh first (exactly the items set_day_order counts) and the new order is applied to the on-screen items only:
+ * anything on the day that was not on screen - e.g. booked by someone else since it loaded - keeps its exact place
+ * (mergeVisibleOrder). The
  * result - every live item of the day - is saved with set_day_order, always: one call, all or nothing, under the
  * database's per-day lock, refused if the set of items changed. If the on-screen items were reordered or removed by
  * someone else since the screen loaded, nothing is saved and DAY_CHANGED_MESSAGE is thrown, so the screen refreshes.

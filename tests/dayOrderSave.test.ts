@@ -1,10 +1,11 @@
-// Saving a day's order (Dec 2026). Schedule shows only visits of ACTIVE jobs, but the database's day order - and the technician
-// app - also holds visits of jobs that are on hold or have ended. Saving an order made on screen therefore:
-//  - reads the whole day fresh (every non-cancelled visit of any job, every live activity),
+// Saving a day's order (Dec 2026). Saving an order made on screen:
+//  - reads the whole day fresh, exactly as set_day_order counts it (non-cancelled visits of ACTIVE jobs + live activities -
+//    the current set_day_order refuses a list containing a visit of a job that is not active; fix 2026-12-03),
 //  - keeps every item that was not on screen in its exact place and applies the new order to the on-screen items only,
 //  - saves the complete day with set_day_order (always - also on a jobs-only day), and
 //  - refuses, without saving, when the on-screen items were reordered/removed elsewhere since the screen loaded.
 // The real repository code runs; only the network is a small fake Supabase server that records every request.
+import { readFileSync, readdirSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -54,21 +55,22 @@ const sa = (r: ReturnType<typeof aRow>): ScheduleActivity => ({
 });
 const saved = () => calls(/rpc\/set_day_order$/).map((c) => c.body.p_items.map((i: { id: string }) => i.id));
 
-test('READ: the whole day is read fresh - visits of ANY job (no job-status filter), not cancelled; live activities', async () => {
+test('READ: the whole day is read fresh exactly as set_day_order counts it - visits of ACTIVE jobs, not cancelled; live activities', async () => {
   server.visitRows = [vRow('v1', 1), vRow('v2', 2)];
   const seen = mergeDayItems([wv(vRow('v1', 1)), wv(vRow('v2', 2))], []);
   await saveDayItemOrder(DAY, seen, [seen[1], seen[0]]);
   const [visits] = calls(/^GET \/rest\/v1\/visits$/);
   assert.match(visits.search, /scheduled_date=eq\.2026-12-07/);
   assert.match(visits.search, /status=neq\.cancelled/);
-  assert.doesNotMatch(visits.search, /lifecycle_status|jobs!inner/, 'visits of jobs that are no longer active are included');
+  assert.match(visits.search, /jobs!inner/, 'joined to the job');
+  assert.match(visits.search, /jobs\.lifecycle_status=eq\.active/, 'only visits of active jobs - the same rule as set_day_order');
   const [acts] = calls(/^GET \/rest\/v1\/activities$/);
   assert.match(acts.search, /scheduled_date=eq\.2026-12-07/);
   assert.match(acts.search, /cancelled_at=is\.null/);
 });
 
-test('HIDDEN VISITS keep their exact place: a visit of an ended/on-hold job (not on Schedule) is not moved or left out', async () => {
-  // Database day: v1, H (hidden - its job is no longer active), v2, a1, v3.
+test('NOT ON SCREEN keeps its exact place: an item on the day that the screen did not show (e.g. booked since it loaded) is not moved or left out', async () => {
+  // Database day: v1, H (not on screen), v2, a1, v3.
   server.visitRows = [vRow('v1', 1), vRow('vH', 2), vRow('v2', 3), vRow('v3', 5)];
   server.activityRows = [aRow('a1', 4)];
   const seen = mergeDayItems([wv(vRow('v1', 1)), wv(vRow('v2', 3)), wv(vRow('v3', 5))], [sa(aRow('a1', 4))]);
@@ -78,7 +80,7 @@ test('HIDDEN VISITS keep their exact place: a visit of an ended/on-hold job (not
   assert.deepEqual(saved(), [['v3', 'vH', 'v1', 'v2', 'a1']], 'H stays 2nd; the on-screen items fill the other places in the new order');
 });
 
-test('ALWAYS set_day_order - also on a day with no activity (the old set_visit_order left hidden visits on stale numbers)', async () => {
+test('ALWAYS set_day_order - also on a day with no activity (one save path, with the exact-set check in the database)', async () => {
   server.visitRows = [vRow('v1', 1), vRow('vH', 2), vRow('v2', 3)];
   const seen = mergeDayItems([wv(vRow('v1', 1)), wv(vRow('v2', 3))], []);
   await saveDayItemOrder(DAY, seen, [seen[1], seen[0]]);
@@ -111,7 +113,7 @@ test('ADDED ELSEWHERE: an item booked since the screen loaded is not on screen -
   assert.deepEqual(saved(), [['v2', 'v1', 'vNew']]);
 });
 
-test('ORDER BY TIME with a hidden timed visit: only the on-screen items are arranged; the hidden one is not moved', async () => {
+test('ORDER BY TIME with a timed item that was not on screen: only the on-screen items are arranged; that one is not moved', async () => {
   server.visitRows = [vRow('v1', 1), vRow('vH', 2, { start_time: '07:00:00' }), vRow('v2', 3, { start_time: '15:00:00' }), vRow('v3', 4, { start_time: '08:00:00' })];
   const seen = mergeDayItems([wv(vRow('v1', 1)), { ...wv(vRow('v2', 3)), startTime: '15:00' }, { ...wv(vRow('v3', 4)), startTime: '08:00' }], []);
   await saveDayItemOrder(DAY, seen, orderByTime(seen));
@@ -152,4 +154,16 @@ test('mergeVisibleOrder (many random days): hidden items never move, on-screen i
 test('mergeVisibleOrder refuses a new order that is not the same items as were seen', () => {
   const day: DayItem[] = mergeDayItems([wv(vRow('v1', 1)), wv(vRow('v2', 2))], []);
   assert.throws(() => mergeVisibleOrder(day, day, [day[0]]), /The day has changed/);
+});
+
+test('MATCHES THE DATABASE: the current set_day_order counts only non-cancelled visits of ACTIVE jobs (what the save reads)', () => {
+  const dir = 'supabase/migrations';
+  const latest = readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()
+    .filter((f) => /function public\.set_day_order/.test(readFileSync(`${dir}/${f}`, 'utf8'))).pop()!;
+  const sql = readFileSync(`${dir}/${latest}`, 'utf8');
+  const body = sql.slice(sql.indexOf('function public.set_day_order'));
+  assert.match(body, /v\.status <> 'cancelled' and j\.lifecycle_status = 'active'/, `${latest}: live visits = active jobs only`);
+  const repo = readFileSync('src/repository/techniciansRepository.ts', 'utf8');
+  const read = repo.slice(repo.indexOf('async function listDayOrderVisits'), repo.indexOf('/** Creates a technician'));
+  assert.match(read, /\.neq\('status', 'cancelled'\)\s*\.eq\('jobs\.lifecycle_status', 'active'\)/);
 });

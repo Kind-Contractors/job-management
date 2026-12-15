@@ -100,7 +100,10 @@ export async function wasteResumableUpload(args: WasteTusArgs): Promise<void> {
       settled = true;
       fn();
     };
-    const upload: InstanceType<typeof Upload> = new Upload(args.file, {
+    // tus's types accept only File/Blob/Buffer/a stream reader, but a StoredFile (data parts) is also given here. tus hands the file
+    // only to our own fileReader (inMemoryChunks reads both kinds of MediaBytes) and to its fingerprint, which is not used
+    // (storeFingerprintForResuming: false) - so this cast changes the types only, not what runs.
+    const upload: InstanceType<typeof Upload> = new Upload(args.file as ConstructorParameters<typeof Upload>[0], {
       endpoint: args.endpoint,
       uploadUrl: args.uploadUrl ?? null,
       // The engine retries with its own pauses; tus only covers a brief blip within one attempt.
