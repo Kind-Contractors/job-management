@@ -233,7 +233,7 @@ test('DAY DRAWER: "Order by time" appears when an item has a time, and is disabl
 
 test('DAY DRAWER: "Order by time" asks first, says it rearranges the whole day, and saves only the order', () => {
   const code = src('src', 'components', 'calendar', 'DayBookingsList.tsx');
-  assert.match(code, /This rearranges the whole day's order, for every technician: items with a time go first, earliest first; items\s+without a time follow in their current order\. Items Schedule does not show \(from jobs that have ended or are on\s+hold\) keep their place\. No times, dates or technicians are changed\./);
+  assert.match(code, /This rearranges the whole day's order, for every technician: items with a time go first, earliest first; items\s+without a time follow in their current order\. Anything booked since this day was opened keeps its place\. No\s+times, dates or technicians are changed\./);
   assert.match(code, /setConfirmingTimeOrder\(false\);\n\s+moveMutation\.mutate\(\{ seen: live, ordered: byTime \}\);/);
   assert.match(code, /const byTime = orderByTime\(live\);/);
   assert.match(code, /mutationFn: \(\{ seen, ordered \}: \{ seen: DayItem\[\]; ordered: DayItem\[\] \}\) => saveDayItemOrder\(day, seen, ordered\)/, 'the same save as the up/down buttons');

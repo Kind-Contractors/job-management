@@ -152,8 +152,8 @@ export const DAY_CHANGED_MESSAGE = 'The day has changed since it was loaded. Ref
 /**
  * Builds the order to save for a WHOLE day from a change made on screen.
  *
- * `fullDay`: every live item on the date, freshly read from the database and in its current order - including items
- * Schedule does not show (visits of jobs that are no longer active, which technicians can still see). `seenVisible`: the
+ * `fullDay`: every item of the date's order, freshly read from the database (as set_day_order counts them) and in its
+ * current order - including any that were not on screen, e.g. booked since the screen loaded. `seenVisible`: the
  * items that were on screen, in the order they were shown. `newVisible`: the same items in their new order.
  *
  * Every item that was not on screen keeps its exact position; only the positions held by on-screen items are refilled,
