@@ -50,9 +50,9 @@ test('PHOTO/POSTER BODY: always sent as a slice of the stored file (no copy) - e
   assert.deepEqual([part.size, part.type, Array.from(new Uint8Array(await part.arrayBuffer()))], [5, 'image/jpeg', [1, 2, 3, 4, 5]], 'same bytes');
 });
 
-test('VIDEO BODY: the stored video is given to tus as a slice (source check)', () => {
+test('VIDEO BODY: the stored video is given to tus as a slice; one kept as plain data parts is read from them (source check)', () => {
   const api = readFileSync(join(process.cwd(), 'src', 'waste', 'wasteApi.ts'), 'utf8');
-  assert.match(api, /file: blob\.slice\(0, blob\.size, contentType\),/);
+  assert.match(api, /file: file instanceof Blob \? file\.slice\(0, file\.size, contentType\) : \{ size: file\.size, type: contentType, read: file\.read \},/);
 });
 
 test('VIDEO CHUNKS: tus is given each chunk as an in-memory copy of exactly those bytes (Safari sends a slice of a stored file from its start)', async () => {

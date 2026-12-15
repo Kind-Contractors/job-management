@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "node tests/run.mjs"
+    "test": "node tests/run.mjs",
+    "test:browser": "node tests/browser/wasteMediaStorage.browser.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.112.4",

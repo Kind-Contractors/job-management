@@ -86,9 +86,23 @@ export default function WasteShell() {
             </NavLink>
           </nav>
           {uploadingNow && <KeepOpenNotice wakeLock={wakeLock} />}
+          {sync.keptAsData > 0 && <KeptInBrowserNotice />}
           <Outlet />
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Shown while files kept as plain data (the browser refused to keep them as files - offline/wasteDb.ts) are still to upload. Neutral on
+ * purpose: why a browser refuses can't be known for sure, so no cause is named - only the one thing that keeps them safe.
+ */
+export function KeptInBrowserNotice() {
+  return (
+    <div data-testid="waste-kept-in-browser" role="note" className="border-b border-divider bg-neutral-100 px-4 py-2 text-[12px] text-neutral-700">
+      Some photos or videos are saved only in this browser until they’ve uploaded. Some browsers clear saved data when a tab is closed, so
+      keep this tab open until they’ve uploaded.
     </div>
   );
 }

@@ -18,6 +18,8 @@ interface WasteMediaSectionProps {
   locked: boolean;
   /** Plain-words problem from the last add, shown under the buttons. */
   addError: string | null;
+  /** Picked files still being saved on the phone. */
+  saving?: number;
   onAdd: (kind: WasteMediaKind, files: File[]) => void;
   onRemove: (mediaId: string) => void;
   onRetry: (mediaId: string) => void;
@@ -36,6 +38,7 @@ export default function WasteMediaSection({
   previewUrl,
   locked,
   addError,
+  saving = 0,
   onAdd,
   onRemove,
   onRetry,
@@ -161,6 +164,11 @@ export default function WasteMediaSection({
             }}
           />
         </div>
+      )}
+      {saving > 0 && (
+        <p role="status" className="mt-1.5 text-[12px] text-neutral-600">
+          Saving {saving} file{saving === 1 ? '' : 's'} on this phone…
+        </p>
       )}
       {addError && (
         <p role="alert" className="mt-1.5 text-[12px] text-missed-fg">

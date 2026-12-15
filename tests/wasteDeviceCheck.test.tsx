@@ -71,6 +71,7 @@ test('STORAGE TEST (works): the app`s own database; plain record and 1 KB file s
   assert.equal(r.open.ok, true);
   assert.deepEqual([r.plainObject.ok, r.plainObject.request, r.plainObject.transaction, r.plainObject.readBack], [true, 'success', 'complete', true]);
   assert.deepEqual([r.blob.ok, r.blob.request, r.blob.transaction, r.blob.readBack, r.blob.sizeMatches, r.blob.bytesMatch, r.blob.hashMatches, r.blob.bytes], [true, 'success', 'complete', true, true, true, true, 1024]);
+  assert.deepEqual([r.arrayBuffer?.ok, r.arrayBuffer?.transaction, r.arrayBuffer?.readBack, r.arrayBuffer?.bytesMatch, r.arrayBuffer?.bytes], [true, 'complete', true, true, 1024], 'the same bytes as plain data too');
   assert.equal(r.cleanup.ok, true);
   assert.deepEqual(await rawMediaKeys(), [], 'no test record left in the media store');
   assert.match(r.target, /app’s own storage/);
@@ -82,6 +83,16 @@ test('STORAGE TEST (refused, as in a private tab): the browser`s own error is re
   assert.deepEqual([r.plainObject.ok, r.plainObject.readBack], [true, true], 'a plain record still works');
   assert.deepEqual([r.blob.ok, r.blob.request, r.blob.transaction, r.blob.readBack, r.blob.bytesMatch], [false, 'threw', 'abort', false, null]);
   assert.deepEqual(r.blob.error, { name: 'UnknownError', message: 'Error preparing Blob/File data to be stored in object store' });
+  assert.deepEqual([r.arrayBuffer?.ok, r.arrayBuffer?.readBack, r.arrayBuffer?.bytesMatch], [true, true, true], 'plain data (what the app falls back to) still works - as on the iPhone in production');
+  assert.equal(r.cleanup.ok, true);
+  assert.deepEqual(await rawMediaKeys(), []);
+});
+
+test('STORAGE TEST (both refused): neither way is claimed as saved; test records still removed', async () => {
+  failPutsWhere((v) => v.blob instanceof Blob || v.bytes instanceof ArrayBuffer, 'UnknownError', 'refused');
+  const r = await runIndexedDbCheck(idbDeps());
+  assert.deepEqual([r.plainObject.ok, r.blob.ok, r.arrayBuffer?.ok, r.arrayBuffer?.readBack, r.arrayBuffer?.bytesMatch], [true, false, false, false, null]);
+  assert.equal(r.arrayBuffer?.error?.message, 'refused');
   assert.equal(r.cleanup.ok, true);
   assert.deepEqual(await rawMediaKeys(), []);
 });
@@ -113,7 +124,7 @@ async function fullReport(navOver: Record<string, unknown> = {}): Promise<Device
 test('REPORT: exactly the expected facts; home-screen mode detected; matches the database`s allowed fields', async () => {
   const r = await fullReport();
   assert.deepEqual(Object.keys(r).sort(), ['appVersion', 'browser', 'checkedAt', 'device', 'environment', 'indexedDb', 'kind', 'lastMediaSaveError', 'storage', 'version']);
-  assert.deepEqual([r.kind, r.version, r.environment, r.checkedAt], ['waste-device-check', 1, 'dev', '2026-11-13T12:00:00.000Z']);
+  assert.deepEqual([r.kind, r.version, r.environment, r.checkedAt], ['waste-device-check', 2, 'dev', '2026-11-13T12:00:00.000Z']);
   assert.deepEqual(r.device, { userAgent: r.device.userAgent, platform: 'iPhone', iosVersionReported: '18.6', category: 'iPhone', screen: { width: 402, height: 874 }, devicePixelRatio: 3, touchPoints: 5, language: 'en-GB' });
   assert.deepEqual(r.browser, { name: 'Safari', version: '26.0', displayMode: 'home-screen app' });
   assert.deepEqual(r.storage, { indexedDbAvailable: true, estimate: { usageBytes: 1234, quotaBytes: 5000000000 }, persisted: false });
@@ -153,8 +164,20 @@ test('SCREEN: the summary shows what would be sent, incl. a failed test file wit
   assert.match(html, /Safari 26\.0 · home-screen app/);
   assert.match(html, /iOS 18\.6 \(as reported\)/);
   assert.match(html, /Test file saved<\/dt><dd[^>]*>no \(abort · UnknownError: Error preparing Blob\/File data to be stored in object store\)/);
+  assert.match(html, /Test data saved \(backup way\)<\/dt><dd[^>]*>yes \(complete\)/);
+  assert.match(html, /Test data read back intact<\/dt><dd[^>]*>yes \(1024 bytes\)/);
+  // The production iPhone's case: files refused, plain data fine - the app CAN keep photos/videos there (its backup way).
+  assert.equal(verdictOf(r).ok, true);
+  assert.match(verdictOf(r).text, /can keep photos and videos for upload \(the app uses its backup way/);
+});
+
+test('SCREEN: both ways refused - the verdict says the phone can`t keep files, naming no cause it can`t know', async () => {
+  failPutsWhere((v) => (v.blob instanceof Blob || v.bytes instanceof ArrayBuffer) && !('ownerId' in v), 'UnknownError', 'refused');
+  const r = await fullReport();
+  restorePut?.(); restorePut = null;
   assert.equal(verdictOf(r).ok, false);
-  assert.match(verdictOf(r).text, /private browsing tab/);
+  assert.equal(verdictOf(r).text, 'This phone couldn’t keep a test file for upload in either of the ways the app uses. Check the phone has free storage space, then run the check again.');
+  assert.doesNotMatch(verdictOf(r).text, /private/i);
 });
 
 test('WIRING: a waste-reporter route and an unobtrusive link; nothing runs or sends by itself', () => {

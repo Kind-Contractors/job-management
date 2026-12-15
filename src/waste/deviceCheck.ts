@@ -2,7 +2,9 @@
 // "Send to Kind Contractors". Nothing here runs in the background, and nothing is sent on its own.
 //
 // It answers one question on the phone itself: can this browser keep a photo/video in the app's storage? It saves a small generated
-// test file (1 KB, not a photo or video) in the app's own database, reads it back, compares it byte for byte, and removes it again.
+// test file (1 KB, not a photo or video) in the app's own database, reads it back, compares it byte for byte, and removes it again -
+// once as a file (Blob, the usual way) and once as plain data (ArrayBuffer, the way the app keeps files when the browser refuses Blobs;
+// see offline/wasteDb.ts).
 // The test records are never linked to a report or a person (no ownerId), so no list in the app ever shows or uploads them.
 //
 // What is collected: technical browser/device facts (below). Never: report contents, addresses, client details, file names, photos
@@ -34,7 +36,7 @@ export interface WriteResult extends StepResult {
 }
 export interface DeviceCheckReport {
   kind: typeof DEVICE_CHECK_KIND;
-  version: 1;
+  version: 2;
   appVersion: string;
   environment: CheckEnvironment;
   checkedAt: string;
@@ -65,6 +67,8 @@ export interface DeviceCheckReport {
     open: StepResult;
     plainObject: WriteResult & { readBack: boolean };
     blob: WriteResult & { bytes: number; readBack: boolean; sizeMatches: boolean | null; bytesMatch: boolean | null; hashMatches: boolean | null };
+    /** The same test bytes kept as plain data (added in version 2; absent from earlier checks). */
+    arrayBuffer?: WriteResult & { bytes: number; readBack: boolean; bytesMatch: boolean | null };
     cleanup: StepResult;
   };
   lastMediaSaveError: MediaSaveErrorInfo | null;
@@ -185,6 +189,7 @@ export async function runIndexedDbCheck(deps: IdbCheckDeps): Promise<DeviceCheck
     open: { ok: false, ms: 0, error: null },
     plainObject: { ...notRun, readBack: false },
     blob: { ...notRun, bytes: TEST_BLOB_BYTES, readBack: false, sizeMatches: null, bytesMatch: null, hashMatches: null },
+    arrayBuffer: { ...notRun, bytes: TEST_BLOB_BYTES, readBack: false, bytesMatch: null },
     cleanup: { ok: false, ms: 0, error: null },
   };
   if (!deps.indexedDbAvailable) {
@@ -203,6 +208,7 @@ export async function runIndexedDbCheck(deps: IdbCheckDeps): Promise<DeviceCheck
   const run = deps.newId();
   const plainId = `device-check:${run}:plain`;
   const blobId = `device-check:${run}:blob`;
+  const bytesId = `device-check:${run}:bytes`;
   try {
     // 1. a plain object (no file)
     const plain = await observedPut(db, { id: plainId, kind: 'device-check', text: 'ok', n: 1, flag: true }, deps.now);
@@ -235,6 +241,24 @@ export async function runIndexedDbCheck(deps: IdbCheckDeps): Promise<DeviceCheck
         result.blob.error = errFacts(e);
       }
     }
+    // 3. the same bytes as plain data (no Blob anywhere in the record)
+    const asData = await observedPut(db, { id: bytesId, kind: 'device-check', bytes: original.buffer.slice(0) }, deps.now);
+    result.arrayBuffer = { ...result.arrayBuffer!, ...asData };
+    if (asData.ok) {
+      try {
+        const back = (await readRecord(db, bytesId))?.bytes;
+        if (back instanceof ArrayBuffer) {
+          const got = new Uint8Array(back);
+          result.arrayBuffer.readBack = true;
+          result.arrayBuffer.bytesMatch = got.length === original.length && got.every((b, i) => b === original[i]);
+        } else {
+          result.arrayBuffer.error = result.arrayBuffer.error ?? { name: 'ReadBack', message: 'The saved test data came back missing' };
+        }
+      } catch (e) {
+        result.arrayBuffer.readBack = false;
+        result.arrayBuffer.error = errFacts(e);
+      }
+    }
   } finally {
     // Always remove the test records, whatever happened.
     const tc = deps.now();
@@ -243,6 +267,7 @@ export async function runIndexedDbCheck(deps: IdbCheckDeps): Promise<DeviceCheck
         const tx = db.transaction('media', 'readwrite');
         tx.objectStore('media').delete(plainId);
         tx.objectStore('media').delete(blobId);
+        tx.objectStore('media').delete(bytesId);
         tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error);
         tx.onerror = () => reject(tx.error);
@@ -295,7 +320,7 @@ export async function runDeviceCheck(env: DeviceCheckEnv = { nav: navigator, win
   const platform = (nav as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? nav.platform ?? null;
   return {
     kind: DEVICE_CHECK_KIND,
-    version: 1,
+    version: 2,
     appVersion: String(APP_BUILD_ID).slice(0, 64),
     environment: environmentOf(env.supabaseUrl),
     checkedAt: env.now().toISOString(),
@@ -321,5 +346,7 @@ export function verdictOf(report: DeviceCheckReport): { ok: boolean; text: strin
   const b = report.indexedDb.blob;
   if (!report.storage.indexedDbAvailable || !report.indexedDb.open.ok) return { ok: false, text: 'This browser’s storage couldn’t be opened, so photos and videos can’t be kept on this phone for upload.' };
   if (b.ok && b.readBack && b.bytesMatch) return { ok: true, text: 'This phone can keep photos and videos for upload.' };
-  return { ok: false, text: 'This phone couldn’t keep a test file for upload. If you’re using a private browsing tab, open the app in a normal tab and run the check again.' };
+  const d = report.indexedDb.arrayBuffer;
+  if (d?.ok && d.readBack && d.bytesMatch) return { ok: true, text: 'This phone can keep photos and videos for upload (the app uses its backup way of saving them on this phone).' };
+  return { ok: false, text: 'This phone couldn’t keep a test file for upload in either of the ways the app uses. Check the phone has free storage space, then run the check again.' };
 }

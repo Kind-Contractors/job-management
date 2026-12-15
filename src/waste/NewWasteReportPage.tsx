@@ -33,6 +33,8 @@ export default function NewWasteReportPage() {
   const [media, setMedia] = useState<WasteMedia[]>([]);
   const [, setTick] = useState(0);
   const [addErrors, setAddErrors] = useState<Partial<Record<WastePhase, string>>>({});
+  /** Picked files still being saved on the phone, per section (a big video can take a few seconds). Send waits for them. */
+  const [saving, setSaving] = useState<Partial<Record<WastePhase, number>>>({});
   const [problems, setProblems] = useState<string[]>([]);
   const [confirmEmpty, setConfirmEmpty] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -109,10 +111,13 @@ export default function NewWasteReportPage() {
 
   const handleAdd = async (phase: WastePhase, kind: WasteMediaKind, files: File[]) => {
     setAddErrors((e) => ({ ...e, [phase]: undefined }));
+    setSaving((s) => ({ ...s, [phase]: (s[phase] ?? 0) + files.length }));
     // Never rejects: a file that couldn't be added (or saved on the phone) comes back as the message to show.
     const problem = await addWasteFiles(draft.reportId, phase, kind, files);
+    setSaving((s) => ({ ...s, [phase]: Math.max(0, (s[phase] ?? 0) - files.length) }));
     if (problem) setAddErrors((e) => ({ ...e, [phase]: problem }));
   };
+  const savingAny = Object.values(saving).some((n) => (n ?? 0) > 0);
 
   const send = async () => {
     await requestWasteSubmit(draft.reportId);
@@ -120,6 +125,7 @@ export default function NewWasteReportPage() {
   };
 
   const handleSend = () => {
+    if (savingAny) return; // a file still being saved would be left out
     const found = checkWasteForm(draft);
     setProblems(found);
     if (found.length > 0) return;
@@ -193,6 +199,7 @@ export default function NewWasteReportPage() {
           previewUrl={previewUrl}
           locked={false}
           addError={addErrors[phase] ?? null}
+          saving={saving[phase] ?? 0}
           onAdd={(kind, files) => void handleAdd(phase, kind, files)}
           onRemove={(id) => void removeWasteMedia(id).catch((err: unknown) => setAddErrors((e) => ({ ...e, [phase]: err instanceof Error ? err.message : 'Could not remove it.' })))}
           onRetry={(id) => void retryWasteMedia(id)}
@@ -208,8 +215,13 @@ export default function NewWasteReportPage() {
           </ul>
         )}
         {stillUploading && <p className="text-[12px] text-neutral-500">Photos and videos keep uploading after you press Send - you can start another report straight away.</p>}
-        <button type="button" onClick={handleSend} className="w-full cursor-pointer bg-teal py-3.5 text-[15px] font-semibold text-white">
-          Send report
+        <button
+          type="button"
+          onClick={handleSend}
+          disabled={savingAny}
+          className="w-full cursor-pointer bg-teal py-3.5 text-[15px] font-semibold text-white disabled:cursor-wait disabled:opacity-60"
+        >
+          {savingAny ? 'Saving photos and videos on this phone…' : 'Send report'}
         </button>
         <button type="button" onClick={() => setConfirmDiscard(true)} className="mx-auto cursor-pointer py-2 text-[12.5px] text-neutral-600 underline">
           Discard this draft
