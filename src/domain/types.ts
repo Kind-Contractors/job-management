@@ -106,6 +106,12 @@ export interface Job {
   id: string;
   buildingId: string;
   jobSummary: string;
+  /**
+   * The real `jobs.job_summary` column, with NO fallback (null when the job has no summary). Client-facing output must
+   * use this, never `jobSummary`: that one falls back to the internal `job_notes` for display inside the app.
+   * Optional only so older test fixtures and cached rows still type-check; mapJobRow always sets it.
+   */
+  jobSummaryText?: string | null;
   /** The real, raw `jobs.job_notes` column — unlike `jobSummary`, which falls back to this when `job_summary` is null, this is the actual distinct value an editor must read/write. */
   jobNotes: string | null;
   division: Division;

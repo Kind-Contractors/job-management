@@ -55,6 +55,15 @@ function patchJobRowInCache(queryClient: QueryClient, updated: JobRow): void {
 }
 
 /**
+ * The row after an inline summary edit: the in-app `jobSummary` and the raw `jobSummaryText` (what client reports print) move
+ * together, so a client PDF made before the refetch shows the new summary. `jobNotes` is untouched. `next` is never empty
+ * (parseJobSummary refuses that), so the office-facing fallback to the notes does not apply here.
+ */
+export function withJobSummary(job: JobRow, next: string): JobRow {
+  return { ...job, jobSummary: next, jobSummaryText: next };
+}
+
+/**
  * Marks a cell as an inline-editable input with a thin inset border, reusing
  * the exact `ring-1 ring-inset` idiom already used for a "selected" day cell
  * in ScheduleTechnicianGrid.tsx/MonthGrid.tsx — an inset ring rather than a
@@ -134,7 +143,7 @@ function buildColumnDefs(
         if (!job) return false;
         const next = parseJobSummary(String(p.newValue ?? ''));
         if (next == null || next === job.jobSummary) return false;
-        const updated: JobRow = { ...job, jobSummary: next };
+        const updated = withJobSummary(job, next);
         setJobOf(p, updated);
         patchJobRowInCache(queryClient, updated);
         return true;
