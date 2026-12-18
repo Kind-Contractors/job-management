@@ -1,6 +1,7 @@
 import type { JobRow, JobVisitSummary } from '../../domain/types';
 import { getReportReviewStatusPresentation } from '../../lib/statusPresentation';
 import StatusPill from './StatusPill';
+import FestiveNote from '../festive/FestiveNote';
 
 export interface ReportQueueRow {
   job: JobRow;
@@ -21,8 +22,9 @@ interface ReportReviewQueueProps {
 export default function ReportReviewQueue({ rows, selectedReportId, onSelect }: ReportReviewQueueProps) {
   if (rows.length === 0) {
     return (
-      <div className="flex flex-1 items-center justify-center p-5 text-center">
+      <div className="flex flex-1 flex-col items-center justify-center p-5 text-center">
         <div className="font-heading text-[11px] font-semibold tracking-[0.13em] text-neutral-500 uppercase">Queue clear</div>
+        <FestiveNote className="mt-1.5">All caught up - Merry Christmas!</FestiveNote>
       </div>
     );
   }

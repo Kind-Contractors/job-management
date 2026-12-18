@@ -7,6 +7,7 @@ import { listWasteDrafts, listWasteMedia, subscribeWasteQueue, summarizeWasteUpl
 import { listMyWasteReports, type MySubmittedWasteReport } from './wasteApi';
 import { formatWorkDates } from './wasteRules';
 import { myWasteReportsKey } from './WasteShell';
+import FestiveNote from '../components/festive/FestiveNote';
 
 const SENT_FORMAT = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
 
@@ -102,7 +103,12 @@ export default function MyWasteReportsPage() {
           </button>
         </p>
       )}
-      {!isPending && !isError && sending.length === 0 && (data ?? []).length === 0 && <p className="px-4 text-[13px] text-neutral-500">You haven’t sent any reports yet.</p>}
+      {!isPending && !isError && sending.length === 0 && (data ?? []).length === 0 && (
+        <>
+          <p className="px-4 text-[13px] text-neutral-500">You haven’t sent any reports yet.</p>
+          <FestiveNote className="px-4 pt-1">Merry Christmas from Kind Contractors!</FestiveNote>
+        </>
+      )}
       <MyWasteReportsList sending={sending} reports={data ?? []} uploads={uploads} />
       <div className="px-4 pt-6 text-center">
         <Link to="/waste/device-check" className="text-[12px] text-neutral-500 underline">

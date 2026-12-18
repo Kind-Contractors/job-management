@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { noteAuthState } from './lib/appUpdate';
 import UpdateBar from './components/shell/UpdateBar';
+import ChristmasDecorations from './components/festive/ChristmasDecorations';
 import { useAuth } from './auth/AuthProvider';
 import LoginPage from './pages/LoginPage';
 import UnauthorizedPage from './pages/UnauthorizedPage';
@@ -52,6 +53,8 @@ export default function App() {
   return (
     <>
       <AppRoutes status={status} role={role} />
+      {/* Christmas 2026 lights and sleigh, once for every signed-in role; disappears by itself after 26 Dec (lib/christmas.ts). */}
+      {status === 'authorized' && (role === 'manager' || role === 'technician' || role === 'waste_reporter') && <ChristmasDecorations role={role} />}
       <UpdateBar />
     </>
   );

@@ -7,6 +7,7 @@ import { startWasteSyncEngine, subscribeWasteReportSent, useWasteSyncStatus } fr
 import { getMyDisplayName } from './wasteApi';
 import { askToKeepStoredData, getWakeLockState, keepScreenAwake, subscribeWakeLock, type WakeLockState } from './wakeLock';
 import kindContractorsLogo from '../assets/kind_Contractors_logo.png';
+import ChristmasGiftButton from '../components/festive/ChristmasGift';
 
 /** The query key of his own submitted reports (scoped to the signed-in user, like every per-user cache entry). */
 export function myWasteReportsKey(userId: string) {
@@ -66,6 +67,7 @@ export default function WasteShell() {
         )}
         <div className="ml-auto flex items-center gap-1.5">
           {name && <span className="hidden text-[12px] text-ink min-[400px]:inline">{name}</span>}
+          <ChristmasGiftButton />
           <button onClick={() => setChangingPassword(true)} className="cursor-pointer border border-neutral-300 px-2 py-1 text-[11px] text-neutral-600" aria-label="Change password">
             Password
           </button>
