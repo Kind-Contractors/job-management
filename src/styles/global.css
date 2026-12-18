@@ -184,14 +184,12 @@ button {
   --kc-xmas-red: #b8322a;
   --kc-xmas-green: #1f5a3f;
   --kc-xmas-snow: #fbfaf5;
-  /* Lights and sleigh start right of the logo, so they never touch it (every header's logo ends before ~70px). */
-  --kc-festive-left: 80px;
 }
 
 .kc-lights {
   position: fixed;
   top: 0;
-  left: var(--kc-festive-left);
+  left: 0;
   right: 0;
   z-index: 38;
   height: 8px;
@@ -286,36 +284,10 @@ button {
 }
 
 /*
- * Narrow screens: the lights must never overlap a header control, and on a phone or tablet the controls sit higher. Measured in
- * the browser for each app's header (including long names that make buttons wrap):
- *   - manager below lg: Log out is 44px tall and starts 6px down, so the string is slimmed to 5px and the sleigh is left out;
- *   - technician below md: with a long name, Change password / Sign out wrap and fill the header from 1px down (seen at 640px) -
- *     no lights there (below sm the gift has its own row under the header);
- *   - waste reporter below sm: with a long name (shown from 400px) or on a 320px phone, Sign out wraps and fills the header - no
- *     lights there.
- * The header gift is 28px tall everywhere so it starts below the 8px string.
+ * No narrow-screen hiding: on every screen size, for every role, the lights and sleigh pass BEHIND the header's items (raised
+ * above them in the base layer above), so they can never cover a button - however a phone header wraps. (Until 2026-12-18 they
+ * were hidden on phones for the technician and waste reporter, which meant those roles never saw them.)
  */
-@media (max-width: 1023.98px) {
-  .kc-festive[data-role='manager'] .kc-lights {
-    height: 5px;
-  }
-  .kc-festive[data-role='manager'] .kc-bulb {
-    height: 4px;
-  }
-  .kc-festive[data-role='manager'] .kc-sleigh-lane {
-    display: none;
-  }
-}
-@media (max-width: 767.98px) {
-  .kc-festive[data-role='technician'] {
-    display: none;
-  }
-}
-@media (max-width: 639.98px) {
-  .kc-festive[data-role='waste_reporter'] {
-    display: none;
-  }
-}
 
 /* Turned off from the Christmas message, or by the device's reduced-motion setting (belt and braces for the hook). */
 .kc-motion-off,
