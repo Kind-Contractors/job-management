@@ -115,8 +115,7 @@ test('DECORATIONS: hidden from screen readers, and never take a click', () => {
     // Below every drawer (the job inspector, schedule day and historical jobs drawers are z-40) and every dialog (z-50 and up).
     assert.match(body, /z-index: 38;/, `${rule} sits below every drawer and dialog`);
   }
-  assert.match(css.slice(css.indexOf('.kc-lights {')), /^[^}]*left: var\(--kc-festive-left\);/, 'the lights start right of the logo');
-  assert.match(css, /--kc-festive-left: 80px;/);
+  assert.match(css.slice(css.indexOf('.kc-lights {')), /^[^}]*left: 0;\s*right: 0;/, 'the lights span the whole top, behind the logo');
   assert.match(css.slice(css.indexOf('.kc-lights {')), /^[^}]*height: 8px;/);
   // The sleigh: about 3x its old size, once every two minutes, across the 46px header.
   assert.match(css.slice(css.indexOf('.kc-sleigh-lane {')), /^[^}]*height: 46px;/);
@@ -133,27 +132,17 @@ test('DECORATIONS: hidden from screen readers, and never take a click', () => {
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^@]*\.kc-festive \*[^}]*animation: none !important/);
 });
 
-test('NARROW SCREENS: the lights never overlap a header control (rules measured in the browser for each app header)', () => {
+test('PHONES: the lights and sleigh show on every screen size for every role - behind the header items, never over them', () => {
   at(IN_SEASON);
   for (const role of ['manager', 'technician', 'waste_reporter'] as const) {
-    assert.match(renderToStaticMarkup(<ChristmasDecorations role={role} />), new RegExp(`data-role="${role}"`));
+    assert.match(renderToStaticMarkup(<ChristmasDecorations role={role} />), new RegExp(`data-role="${role}"[^>]*>.*kc-lights.*christmas-sleigh`));
   }
   const css = readFileSync('src/styles/global.css', 'utf8');
-  const block = (media: string) => {
-    const start = css.indexOf(`@media (${media}) {`);
-    assert.ok(start >= 0, `${media} rules exist`);
-    return css.slice(start, css.indexOf('\n}\n', start));
-  };
-  // Manager below lg: Log out starts 6px down, so a 5px string and no sleigh.
-  const manager = block('max-width: 1023.98px');
-  assert.match(manager, /\[data-role='manager'\] \.kc-lights \{\s*height: 5px;/);
-  assert.match(manager, /\[data-role='manager'\] \.kc-sleigh-lane \{\s*display: none;/);
-  // Technician below md and waste reporter below sm: buttons wrap and fill the header - no lights at all.
-  assert.match(block('max-width: 767.98px'), /\[data-role='technician'\] \{\s*display: none;/);
-  assert.match(block('max-width: 639.98px'), /\[data-role='waste_reporter'\] \{\s*display: none;/);
-  // The header gift starts below the 8px string (28px tall, centred in a 46px header).
-  const gift = readFileSync('src/components/festive/ChristmasGift.tsx', 'utf8');
-  assert.match(gift, /data-testid="christmas-gift"\s+className=\{`kc-festive \$\{display\} h-7 /);
+  // Nothing hides or shrinks them on a narrow screen any more (it used to, so technicians and waste reporters on phones saw none).
+  assert.doesNotMatch(css, /@media \(max-width[^{]*\{\s*\.kc-festive/);
+  assert.doesNotMatch(css, /\.kc-festive\[data-role='[a-z_]+'\]/);
+  // What keeps them off the buttons instead: every header item is raised above them (checked in DECORATIONS above).
+  assert.match(css, /body:has\(\.kc-festive\[data-role\]\) header > :not\(\.flex-1\) \{\s*position: relative;\s*z-index: 39;/);
 });
 
 test('MOTION OFF: turning festive animations off removes the sleigh and confetti, and stills the lights', () => {
