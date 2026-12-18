@@ -22,6 +22,7 @@ import { useSyncStatus } from './offline/syncEngine';
 import { useDayUploadStatuses, type DayUploadStatus } from './dayUploadStatus';
 import { technicianKeys, useTechnicianUserId } from './queryKeys';
 import { formatTimeRange } from '../lib/timeRange';
+import FestiveNote from '../components/festive/FestiveNote';
 
 /** Same reasoning/value as JobFilePage.tsx/JobReportPage.tsx's identical constant — a technician re-opening Today's Jobs seconds after it was already loaded shouldn't force a new round trip. Left unchanged — newly booked/assigned jobs reaching this screen promptly is instead handled by POLL_INTERVAL_MS below plus TechnicianShell.tsx's online/foreground invalidation, not by shortening this. */
 const VISIT_LIST_STALE_TIME_MS = 5 * 60 * 1000;
@@ -440,6 +441,7 @@ export default function DayViewPage() {
                   Nothing scheduled today
                 </div>
                 <div className="mt-1.5 text-[13px] text-neutral-600">Check back later, or contact the office if this looks wrong.</div>
+                <FestiveNote className="mt-2">Merry Christmas from Kind Contractors!</FestiveNote>
               </div>
             </div>
           ) : (

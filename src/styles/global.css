@@ -172,3 +172,159 @@ button {
     opacity: 0.4;
   }
 }
+
+/*
+ * Christmas 2026 (src/lib/christmas.ts, src/components/festive/). Temporary: the components render nothing after 26 December
+ * 2026, so these rules then match nothing. Decorations never take clicks (pointer-events: none) and sit below every drawer and
+ * dialog (z-38; the drawers use z-40, dialogs z-50 and up) and behind the header's own items (z-39, see below). Only
+ * transform/opacity are animated.
+ */
+:root {
+  --kc-xmas-gold: #d4a537;
+  --kc-xmas-red: #b8322a;
+  --kc-xmas-green: #1f5a3f;
+  --kc-xmas-snow: #fbfaf5;
+  /* Lights and sleigh start right of the logo, so they never touch it (every header's logo ends before ~70px). */
+  --kc-festive-left: 80px;
+}
+
+.kc-lights {
+  position: fixed;
+  top: 0;
+  left: var(--kc-festive-left);
+  right: 0;
+  z-index: 38;
+  height: 8px;
+  overflow: hidden;
+  pointer-events: none;
+  /* The wire: one gentle sag every 28px. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='8'%3E%3Cpath d='M0 1Q14 3.5 28 1' fill='none' stroke='%231c281c' stroke-opacity='.45' stroke-width='.9'/%3E%3C/svg%3E");
+  background-repeat: repeat-x;
+}
+.kc-lights__row {
+  display: flex;
+  padding-left: 12px;
+}
+.kc-bulb {
+  flex: none;
+  width: 5px;
+  height: 6px;
+  margin-top: 1px;
+  margin-right: 23px;
+  border-radius: 50% 50% 48% 48% / 40% 40% 60% 60%;
+  background: var(--kc-bulb);
+  box-shadow: 0 0 4px 1px color-mix(in srgb, var(--kc-bulb) 55%, transparent);
+  animation: kc-twinkle 2.6s ease-in-out infinite;
+}
+.kc-bulb::before {
+  content: '';
+  display: block;
+  width: 4px;
+  height: 2px;
+  margin: -1px auto 0;
+  background: #3c4436;
+}
+.kc-bulb--red { --kc-bulb: var(--kc-xmas-red); }
+.kc-bulb--gold { --kc-bulb: var(--kc-xmas-gold); }
+.kc-bulb--green { --kc-bulb: #3f8a5a; }
+.kc-bulb--snow { --kc-bulb: var(--kc-xmas-snow); }
+
+@keyframes kc-twinkle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+/*
+ * The sleigh crosses the header once every two minutes (first 4s after the app opens; ~10s per crossing). It flies BEHIND the
+ * header's own items - logo, labels, date, name, buttons - never over them: those are raised just above it below. The one
+ * exception is the manager's search box, which it passes over (agreed 2026-12-18: the manager's header is otherwise so full that
+ * the sleigh was hidden for most of its trip); clicks and typing go straight through it.
+ */
+.kc-sleigh-lane {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 38;
+  height: 46px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.kc-sleigh {
+  position: absolute;
+  top: 12px;
+  left: 0;
+  transform: translateX(-90px);
+  animation: kc-sleigh-fly 120s linear 4s infinite;
+  will-change: transform;
+}
+.kc-sleigh svg {
+  display: block;
+  animation: kc-sleigh-bob 1.4s ease-in-out infinite;
+}
+@keyframes kc-sleigh-fly {
+  0% { transform: translateX(-90px); }
+  8.5%, 100% { transform: translateX(calc(100vw + 10px)); }
+}
+@keyframes kc-sleigh-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+
+/*
+ * While the decorations are showing, each item in a header sits just above them (z-39, still below every drawer and dialog) on
+ * the header's own colour, so the sleigh and lights pass behind it. In the base layer, so an item's own utilities still win
+ * (a badge's tint, a hover colour, the Change password dialog's fixed/z-50). The manager's search column (its only flex-1 item)
+ * is left as it is, so the sleigh flies over the search box (see above).
+ */
+@layer base {
+  body:has(.kc-festive[data-role]) header > :not(.flex-1) {
+    position: relative;
+    z-index: 39;
+    background-color: var(--color-neutral-100);
+  }
+}
+
+/*
+ * Narrow screens: the lights must never overlap a header control, and on a phone or tablet the controls sit higher. Measured in
+ * the browser for each app's header (including long names that make buttons wrap):
+ *   - manager below lg: Log out is 44px tall and starts 6px down, so the string is slimmed to 5px and the sleigh is left out;
+ *   - technician below md: with a long name, Change password / Sign out wrap and fill the header from 1px down (seen at 640px) -
+ *     no lights there (below sm the gift has its own row under the header);
+ *   - waste reporter below sm: with a long name (shown from 400px) or on a 320px phone, Sign out wraps and fills the header - no
+ *     lights there.
+ * The header gift is 28px tall everywhere so it starts below the 8px string.
+ */
+@media (max-width: 1023.98px) {
+  .kc-festive[data-role='manager'] .kc-lights {
+    height: 5px;
+  }
+  .kc-festive[data-role='manager'] .kc-bulb {
+    height: 4px;
+  }
+  .kc-festive[data-role='manager'] .kc-sleigh-lane {
+    display: none;
+  }
+}
+@media (max-width: 767.98px) {
+  .kc-festive[data-role='technician'] {
+    display: none;
+  }
+}
+@media (max-width: 639.98px) {
+  .kc-festive[data-role='waste_reporter'] {
+    display: none;
+  }
+}
+
+/* Turned off from the Christmas message, or by the device's reduced-motion setting (belt and braces for the hook). */
+.kc-motion-off,
+.kc-motion-off * {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .kc-festive,
+  .kc-festive * {
+    animation: none !important;
+  }
+}
