@@ -6,6 +6,31 @@
 
 import type { JobRow, JobVisitSummary } from '../domain/types';
 import { isDemandEndedForMonth, monthsDueInYear } from './scheduleFormat';
+import { jobOccurrences, scheduleContradictsFrequency, type OccurrenceProblem } from './occurrences';
+
+/** The month as an inclusive 'YYYY-MM-DD' range. */
+export function monthBounds(year: number, month: number): { from: string; to: string } {
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const prefix = `${year}-${String(month).padStart(2, '0')}`;
+  return { from: `${prefix}-01`, to: `${prefix}-${String(last).padStart(2, '0')}` };
+}
+
+/**
+ * A week-based schedule's occurrences in one month, by the route planner's own calculation (jobOccurrences): the dates it
+ * falls on and which already have a visit. Null for a schedule counted in months (those use monthsDueInYear as before).
+ */
+export function weeklyOccurrencesInMonth(job: Pick<JobRow, 'id' | 'serviceEndsOn' | 'frequencyType' | 'schedule' | 'visits'>, year: number, month: number) {
+  const s = job.schedule;
+  if (!s || s.scheduleType === 'ad_hoc' || s.intervalUnit !== 'week') return null;
+  return jobOccurrences(
+    { id: job.id, lifecycleStatus: 'active', serviceEndsOn: job.serviceEndsOn ?? null, frequencyType: job.frequencyType ?? null, schedule: s, visits: job.visits },
+    monthBounds(year, month),
+  );
+}
+
+const WEEKLY_PROBLEM_LABEL: Partial<Record<OccurrenceProblem, string>> = {
+  week_cadence_needs_anchor: 'Repeats every few weeks, but has no start date to count from',
+};
 
 export type MonthCellStateKind =
   | 'done_approved'
@@ -58,6 +83,8 @@ const VISIT_LABEL: Record<keyof typeof VISIT_KIND_PRIORITY, string> = {
 export function deriveMonthCellStates(job: JobRow, year: number, todayISO: string): MonthCellState[] {
   const dueMonths =
     job.schedule && job.schedule.scheduleType !== 'ad_hoc' ? monthsDueInYear(job.schedule, year) : null;
+  // The same validation the route planner uses: a schedule that contradicts the job's frequency cannot say when it is due.
+  const mismatch = scheduleContradictsFrequency(job.frequencyType ?? null, job.schedule);
 
   const cells: MonthCellState[] = [];
 
@@ -71,7 +98,12 @@ export function deriveMonthCellStates(job: JobRow, year: number, todayISO: strin
         const kind = classifyVisit(v, todayISO);
         if (best === null || VISIT_KIND_PRIORITY[kind] < VISIT_KIND_PRIORITY[best]) best = kind;
       }
-      const label = monthVisits.length > 1 ? `${VISIT_LABEL[best!]} (${monthVisits.length} visits)` : VISIT_LABEL[best!];
+      const weekly = mismatch ? null : weeklyOccurrencesInMonth(job, year, month);
+      const due = weekly && !weekly.problem ? weekly.occurrences.length : 0;
+      const covered = weekly ? weekly.occurrences.filter((o) => o.status === 'booked' || o.status === 'done').length : 0;
+      const label = due > 0
+        ? `${VISIT_LABEL[best!]} (${covered} of ${due} visits)`
+        : monthVisits.length > 1 ? `${VISIT_LABEL[best!]} (${monthVisits.length} visits)` : VISIT_LABEL[best!];
       cells.push({ kind: best!, visitCount: monthVisits.length, label });
       continue;
     }
@@ -80,6 +112,21 @@ export function deriveMonthCellStates(job: JobRow, year: number, todayISO: strin
       cells.push({ kind: 'no_schedule', visitCount: 0, label: 'No schedule set for this job' });
     } else if (job.schedule.scheduleType === 'ad_hoc') {
       cells.push({ kind: 'ad_hoc', visitCount: 0, label: 'Ask / ad-hoc — booked on request, never automatically due' });
+    } else if (mismatch) {
+      cells.push({ kind: 'schedule_not_determinable', visitCount: 0, label: 'Schedule doesn’t match the job’s frequency' });
+    } else if (job.schedule.intervalUnit === 'week') {
+      // Week-based: the planner's own occurrences for this month (a start date is needed to place them).
+      const weekly = weeklyOccurrencesInMonth(job, year, month)!;
+      if (weekly.problem) {
+        cells.push({ kind: 'schedule_not_determinable', visitCount: 0, label: WEEKLY_PROBLEM_LABEL[weekly.problem] ?? "Schedule set, but this month can't be determined from it" });
+      } else if (weekly.occurrences.length > 0) {
+        const n = weekly.occurrences.length;
+        cells.push({ kind: 'due_no_date', visitCount: 0, label: `Due this month — ${n} visit${n === 1 ? '' : 's'}, no dates set yet` });
+      } else if (isDemandEndedForMonth(prefix, job.serviceEndsOn)) {
+        cells.push({ kind: 'not_due', visitCount: 0, label: 'Service ends — no longer due' });
+      } else {
+        cells.push({ kind: 'not_due', visitCount: 0, label: 'Not due this month' });
+      }
     } else if (dueMonths === null) {
       cells.push({ kind: 'schedule_not_determinable', visitCount: 0, label: "Schedule set, but this month can't be determined from it" });
     } else if (dueMonths.has(month) && isDemandEndedForMonth(prefix, job.serviceEndsOn)) {

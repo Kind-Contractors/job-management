@@ -22,6 +22,10 @@ const denoNpmSpecifiers = {
     b.onResolve({ filter: /^npm:@supabase\/supabase-js@2(\/cors)?$/ }, (args) =>
       b.resolve(args.path.replace(/^npm:/, '').replace('@2', ''), { resolveDir: root, kind: args.kind }),
     );
+    // The planning assistant's Claude provider pins the SDK version; the same version is a devDependency here.
+    b.onResolve({ filter: /^npm:@anthropic-ai\/sdk@[\d.]+$/ }, (args) =>
+      b.resolve('@anthropic-ai/sdk', { resolveDir: root, kind: args.kind }),
+    );
   },
 };
 
@@ -42,6 +46,8 @@ await build({
     'process.env.NODE_ENV': '"test"',
     'import.meta.env.VITE_SUPABASE_URL': '"https://tests.invalid"',
     'import.meta.env.VITE_SUPABASE_ANON_KEY': '"test-key"',
+    // No Google Maps key in tests: the Google map is never loaded (the key's own tests pass a key in directly).
+    'import.meta.env.VITE_GOOGLE_MAPS_API_KEY': '""',
     'import.meta.env.DEV': 'false',
   },
   // Bundled ESM needs a require for any CommonJS dependency pulled in.

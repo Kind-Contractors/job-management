@@ -1,0 +1,12 @@
+{
+  "name": "jms-route-optimization-relay",
+  "private": true,
+  "version": "0.1.0",
+  "description": "DEV-only Cloud Run relay between JMS Edge Functions and Google Route Optimization (attached service identity, no keys).",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json"
+  }
+}

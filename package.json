@@ -8,6 +8,8 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "node tests/run.mjs",
+    "scan:secrets": "node scripts/scan-secrets.mjs",
+    "scan:secrets:staged": "node scripts/scan-secrets.mjs --staged",
     "test:browser": "node tests/browser/wasteMediaStorage.browser.mjs"
   },
   "dependencies": {
@@ -27,6 +29,7 @@
     "tus-js-client": "^4.3.1"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "1.21.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",

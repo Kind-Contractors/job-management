@@ -153,7 +153,9 @@ test('EDIT BUILDING: opens as a dialog; closed only by Cancel, the close button 
   assert.doesNotMatch(editor.slice(0, editor.indexOf('role="dialog"')), /onClick=/, 'the backdrop does not close it (unsaved edits are kept)');
   assert.match(editor, /onMouseDown=\{\(e\) => \{\s+if \(e\.target === e\.currentTarget\) e\.preventDefault\(\);/, 'a backdrop click keeps focus in the dialog');
   for (const field of ['Building name (optional)', 'Postcode (optional)', 'Address', 'Invoice details (optional)', 'Site instructions (optional)']) assert.ok(editor.includes(field), field);
-  assert.match(page(), /\{editingBuilding && <BuildingEditor building=\{building\} onDone=\{\(\) => setEditingBuilding\(false\)\} \/>\}/);
+  assert.match(page(), /\{editingBuilding && <BuildingEditor building=\{building\} onDone=\{closeBuildingEditor\} \/>\}/);
+  assert.match(page(), /useState\(\(\) => searchParams\.get\('edit'\) === 'building'\)/, 'a link can open Edit building directly');
+  assert.match(page(), /const closeBuildingEditor = \(\) => \{\s+setEditingBuilding\(false\);[\s\S]*?updated\.delete\('edit'\)/, 'closing drops ?edit=building');
 });
 
 test('ADD CONTACT: opens as a dialog; closed only by Cancel, the close button or Escape (not a click outside)', () => {

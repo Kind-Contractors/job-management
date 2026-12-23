@@ -1,8 +1,25 @@
 # Open question: weekly and fortnightly work on the Monthly Plan
 
-**Status: unresolved. Not implemented. Needs a decision from Luke.**
+**Status (16 Dec 2026): implemented as option 2, one row per job, in a minimal form. The rest of this document is the original
+analysis and describes the behaviour BEFORE this change.**
 
-## The current, honest behaviour
+What now happens, with one calculation everywhere: the route planner's `jobOccurrences` (`src/lib/occurrences.ts`), used by
+`weeklyOccurrencesInMonth` (`src/lib/monthMatrix.ts`):
+
+- A week-based schedule (weekly, fortnightly, six-weekly) **with a start date** produces that month's dates in Month Matrix,
+  Monthly Plan and route planning alike.
+- On Monthly Plan the job stays **To book** while any of the month's dates has no visit. The next unbooked date is pre-filled,
+  and the row says "N of M visits booked this month". Book still books one visit at a time through `createVisit`, with the same
+  clash check.
+- Month Matrix shows "Due this month — N visits", or "Booked (k of N visits)".
+- **Without a start date** it stays "Can't tell" on Monthly Plan and Month Matrix, and is under "Needs attention" in route
+  planning.
+- A schedule that contradicts the job's frequency is flagged everywhere by `scheduleContradictsFrequency`.
+
+Still open for Luke: whether weekly rounds should be planned monthly at all (option 3), and whether a "Book all" action is
+wanted.
+
+## The current, honest behaviour (before 16 Dec 2026)
 
 Weekly and fortnightly jobs **are not placed on the Monthly Plan**, and nothing in the app claims they are.
 

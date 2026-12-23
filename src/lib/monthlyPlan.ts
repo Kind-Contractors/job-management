@@ -17,9 +17,10 @@
 // carried forward and flagged with the month it came from.
 
 import type { JobRow, JobVisitSummary } from '../domain/types';
-import { deriveMonthCellStates, type MonthCellState } from './monthMatrix';
+import { deriveMonthCellStates, weeklyOccurrencesInMonth, type MonthCellState } from './monthMatrix';
 import { isRecurringFrequency } from './firstDueSchedule';
 import { suggestDateInMonth } from './scheduleFormat';
+import { scheduleContradictsFrequency } from './occurrences';
 
 export type MonthlyPlanKind = 'booked' | 'due_no_date' | 'carried_over' | 'not_determinable' | 'no_schedule';
 
@@ -40,6 +41,16 @@ export interface MonthlyPlanEntry {
    * unplannable next month. `ask_adhoc`/`one_off` are correctly schedule-less and are never flagged.
    */
   needsSchedule: boolean;
+  /**
+   * The job's schedule contradicts its frequency (e.g. priced weekly, scheduled monthly) - the same check the route planner uses
+   * (scheduleContradictsFrequency). Such a job is listed as "Can't tell" with the reason, never as an ordinary bookable visit.
+   */
+  scheduleMismatch?: boolean;
+  /**
+   * A week-based job's month, by the planner's occurrence calculation: how many visits are due and how many already have one.
+   * Such a job stays "To book" until every visit due this month is booked; `suggestedDate` is the next one still to book.
+   */
+  weekly?: { due: number; booked: number };
 }
 
 /** How far back carry-over looks. A year catches an annual job missed once without inventing ancient history. */
@@ -87,6 +98,17 @@ export function buildMonthlyPlan(jobs: JobRow[], monthPrefix: string, todayISO: 
     const cell = cellsByPrefix.get(monthPrefix)!;
     const suggestedDate = job.schedule ? suggestDateInMonth(job.schedule, year, month) : null;
     const needsSchedule = job.schedule == null && isRecurringFrequency(job.frequencyType ?? null);
+    // A schedule that contradicts the job's frequency cannot say when it is due (it would give the wrong number of visits), so
+    // unless a real visit is already in the month it is listed as "Can't tell" with the reason - exactly as the route planner
+    // treats it - instead of "To book" or "Overdue" (no carried-over month either: those months came from the same schedule).
+    const scheduleMismatch = scheduleContradictsFrequency(job.frequencyType ?? null, job.schedule);
+    if (scheduleMismatch && !VISIT_KINDS.includes(cell.kind)) {
+      entries.push({
+        job, kind: 'not_determinable', visitsInMonth: [], dueFromMonth: null, suggestedDate: null,
+        label: 'Schedule doesn’t match the job’s frequency', needsSchedule, scheduleMismatch: true,
+      });
+      continue;
+    }
 
     // The earliest earlier month that was due and never booked. 'due_no_date' already means exactly that: a
     // month holding any real visit yields a visit kind instead, so nothing further needs checking.
@@ -109,6 +131,23 @@ export function buildMonthlyPlan(jobs: JobRow[], monthPrefix: string, todayISO: 
           dueFromMonth = earlier;
           break;
         }
+      }
+    }
+
+    // Week-based schedules: one row per job, still "To book" while any of the month's visits (the planner's occurrences) has no
+    // visit yet - booking one leaves the rest showing, with the next date suggested.
+    const weekly = weeklyOccurrencesInMonth(job, year, month);
+    if (weekly && !weekly.problem && weekly.occurrences.length > 0) {
+      const stillToBook = weekly.occurrences.filter((o) => o.status === 'needed');
+      if (stillToBook.length > 0) {
+        const due = weekly.occurrences.length;
+        const booked = weekly.occurrences.filter((o) => o.status === 'booked' || o.status === 'done').length;
+        entries.push({
+          job, kind: 'due_no_date', visitsInMonth: job.visits.filter((v) => v.status !== 'cancelled' && v.scheduledDate?.startsWith(monthPrefix)),
+          dueFromMonth, suggestedDate: stillToBook[0].nominalDate, label: `${stillToBook.length} of ${due} visits still to book`, needsSchedule,
+          weekly: { due, booked },
+        });
+        continue;
       }
     }
 
@@ -154,6 +193,17 @@ export function buildMonthlyPlan(jobs: JobRow[], monthPrefix: string, todayISO: 
   }
 
   return entries;
+}
+
+/**
+ * Visits still to book this month across the jobs to book: one per job, except a week-based job, which counts each of its month's
+ * visits that has no booking yet (a weekly job is ONE job with, say, four visits). Monthly Plan lists jobs; this says how many
+ * visits those jobs mean, so its numbers line up with the planning panel's "visits to plan".
+ */
+export function visitsToBook(entries: MonthlyPlanEntry[]): number {
+  return entries
+    .filter((e) => e.kind === 'due_no_date' || e.kind === 'carried_over')
+    .reduce((n, e) => n + (e.weekly ? e.weekly.due - e.weekly.booked : 1), 0);
 }
 
 export function monthlyPlanCounts(entries: MonthlyPlanEntry[]): Record<MonthlyPlanKind, number> {
