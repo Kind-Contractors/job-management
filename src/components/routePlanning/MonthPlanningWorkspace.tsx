@@ -8,6 +8,7 @@ import { buildRoutePlanningRows } from '../../lib/routePlanningRows';
 import { ATTENTION_LABEL, monthPlanningSet } from '../../lib/monthPlanningSet';
 import { buildMonthlyPlan, carriedOverLabel } from '../../lib/monthlyPlan';
 import { planningProgress } from '../../lib/planningProgress';
+import { crewsSectionState, type CrewsSectionState } from '../../lib/planBoardDisplay';
 import {
   isRoutingNotSetUp, useBuildingRouting, useCrewDays, useJobRoutingProfiles, useRouteGroups, useRoutePlan, useRouteStops, useRoutingSettings,
 } from './routingQueries';
@@ -124,6 +125,11 @@ export default function MonthPlanningWorkspace({ monthPrefix, monthLabel, step, 
   });
   const technicians = techniciansQuery.data ?? [];
   const crewCount = crewsQuery.data?.length ?? 0;
+  // Crews section: open by default when the month's crews have loaded and nobody is out yet, then left as the manager leaves
+  // it - choosing the first lead creates a crew-day, which must not close the section mid-entry. Decided once, during render.
+  const [crewsSection, setCrewsSection] = useState<CrewsSectionState>(() => crewsSectionState({ open: false, decided: false }, crewsQuery.isSuccess, crewCount));
+  const nextCrewsSection = crewsSectionState(crewsSection, crewsQuery.isSuccess, crewCount);
+  if (nextCrewsSection !== crewsSection) setCrewsSection(nextCrewsSection);
 
   return (
     <section className="mx-5 mt-3 mb-5 border border-teal bg-white" aria-label={`Plan ${monthLabel}`} data-testid="planning-workspace">
@@ -310,7 +316,12 @@ export default function MonthPlanningWorkspace({ monthPrefix, monthLabel, step, 
             {step === 'schedule' && (
               <div className="flex flex-col gap-2" data-testid="planning-schedule">
                 {/* Crews first - a visit can only be placed on a day someone is out. Open while there are none. */}
-                <details className="border border-neutral-300" open={crewCount === 0} data-testid="planning-crews">
+                <details
+                  className="border border-neutral-300"
+                  open={nextCrewsSection.open}
+                  onToggle={(e) => { const open = e.currentTarget.open; setCrewsSection((s) => (s.open === open ? s : { open, decided: true })); }}
+                  data-testid="planning-crews"
+                >
                   <summary className="cursor-pointer px-3 py-1.5 text-[12px] font-semibold text-ink">
                     Crews · {crewCount === 0 ? 'nobody is out yet this month - choose who is on each van' : `${crewCount} crew-day${crewCount === 1 ? '' : 's'} this month`}
                   </summary>

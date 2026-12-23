@@ -18,6 +18,7 @@ import {
 import { restorePlanRevision, setStopLocked } from '../../repository/routeOptimisationRepository';
 import OptimisePanel from './OptimisePanel';
 import { monthPlanningSet, neededOccurrencesOf } from '../../lib/monthPlanningSet';
+import { stopNumberOnCrew } from '../../lib/planBoardDisplay';
 
 interface PlanTabProps {
   range: { from: string; to: string };
@@ -191,11 +192,12 @@ export default function PlanTab({ range, monthLabel, rows, jobs, buildings, tech
   // a drag in progress (the drag-over highlight re-renders the grid).
   const renderStop = (stop: RouteStop, crew: CrewDay | null) => {
     const job = jobById.get(stop.jobId);
+    // The number on the card: its saved position among all the crew-day's visits (booked ones too), from 1.
+    const number = crew ? stopNumberOnCrew(stops, stop) : null;
     const own = issuesByStop.get(stop.id) ?? [];
     const hard = own.filter((i) => i.severity === 'blocking');
     const mins = crew ? stopMinutes(profiles.data?.get(stop.jobId), crew) : profiles.data?.get(stop.jobId)?.duration1pMin ?? null;
     const list = crew ? listFor(crew.id) : [];
-    const index = list.findIndex((s) => s.id === stop.id);
     const visible = list.filter(inScope);
     const visibleIndex = visible.findIndex((s) => s.id === stop.id);
     const published = !!stop.publishedVisitId;
@@ -216,7 +218,7 @@ export default function PlanTab({ range, monthLabel, rows, jobs, buildings, tech
         ].join(' ')}
       >
         <div className="flex items-start gap-1">
-          {crew && <span className="font-semibold tabular-nums text-neutral-500">{index + 1}.</span>}
+          {number != null && <span className="font-semibold tabular-nums text-neutral-500" data-testid="stop-number">{number}.</span>}
           <div className="min-w-0 flex-1">
             <div className="truncate font-semibold text-ink">{job?.buildingName ?? 'Unknown job'}</div>
             <div className="truncate text-neutral-600">{job?.jobSummary}</div>
