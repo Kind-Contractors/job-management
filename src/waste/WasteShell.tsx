@@ -7,6 +7,7 @@ import { startWasteSyncEngine, subscribeWasteReportSent, useWasteSyncStatus } fr
 import { getMyDisplayName } from './wasteApi';
 import { askToKeepStoredData, getWakeLockState, keepScreenAwake, subscribeWakeLock, type WakeLockState } from './wakeLock';
 import kindContractorsLogo from '../assets/kind_Contractors_logo.png';
+import ChristmasGiftButton from '../components/festive/ChristmasGift';
 
 /** The query key of his own submitted reports (scoped to the signed-in user, like every per-user cache entry). */
 export function myWasteReportsKey(userId: string) {
@@ -66,6 +67,7 @@ export default function WasteShell() {
         )}
         <div className="ml-auto flex items-center gap-1.5">
           {name && <span className="hidden text-[12px] text-ink min-[400px]:inline">{name}</span>}
+          <ChristmasGiftButton />
           <button onClick={() => setChangingPassword(true)} className="cursor-pointer border border-neutral-300 px-2 py-1 text-[11px] text-neutral-600" aria-label="Change password">
             Password
           </button>
@@ -86,9 +88,23 @@ export default function WasteShell() {
             </NavLink>
           </nav>
           {uploadingNow && <KeepOpenNotice wakeLock={wakeLock} />}
+          {sync.keptAsData > 0 && <KeptInBrowserNotice />}
           <Outlet />
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Shown while files kept as plain data (the browser refused to keep them as files - offline/wasteDb.ts) are still to upload. Neutral on
+ * purpose: why a browser refuses can't be known for sure, so no cause is named - only the one thing that keeps them safe.
+ */
+export function KeptInBrowserNotice() {
+  return (
+    <div data-testid="waste-kept-in-browser" role="note" className="border-b border-divider bg-neutral-100 px-4 py-2 text-[12px] text-neutral-700">
+      Some photos or videos are saved only in this browser until they’ve uploaded. Some browsers clear saved data when a tab is closed, so
+      keep this tab open until they’ve uploaded.
     </div>
   );
 }

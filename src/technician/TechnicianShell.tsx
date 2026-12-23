@@ -9,6 +9,7 @@ import { getCurrentTechnician } from './api';
 import { technicianKeys, useTechnicianUserId, visitListQueryKeys } from './queryKeys';
 import { headerSyncBadge } from './headerSyncBadge';
 import kindContractorsLogo from '../assets/kind_Contractors_logo.png';
+import ChristmasGiftButton from '../components/festive/ChristmasGift';
 
 // The three list queries a newly booked/assigned visit, or a newly
 // synced/returned report, could affect are invalidated together below
@@ -134,6 +135,7 @@ export default function TechnicianShell() {
           {dateFormatter.format(new Date())}
         </span>
         {technician?.name && <span className="text-[12px] text-ink">{technician.name}</span>}
+        <ChristmasGiftButton display="hidden sm:flex" />
         <button
           onClick={() => setChangingPassword(true)}
           className="cursor-pointer border border-neutral-300 px-2 py-1 text-[11px] text-neutral-600 hover:bg-neutral-200"
@@ -148,6 +150,8 @@ export default function TechnicianShell() {
         </button>
       </header>
       {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
+      {/* On a phone the header above is already full, so the Christmas gift sits on its own row here instead (until 27 Dec). */}
+      <ChristmasGiftButton variant="strip" display="flex sm:hidden" />
       <div className="flex min-h-0 flex-1 justify-center overflow-y-auto">
         <div className="w-full max-w-[420px]">
           <Outlet />

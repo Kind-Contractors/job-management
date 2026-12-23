@@ -1,5 +1,5 @@
-// A picked photo or video that can't be SAVED on the phone (IndexedDB refuses it - e.g. a private browsing tab, where WebKit can't
-// keep Blobs, or a full phone): it is not added, nothing is queued or uploaded, the reporter is told in plain words, and no promise
+// A picked photo or video that can't be SAVED on the phone at all (IndexedDB refuses it as a file AND as plain data - e.g. a full
+// phone; a refusal of files alone is covered by wasteMediaBytesFallback.test.ts): it is not added, nothing is queued or uploaded, the reporter is told in plain words, and no promise
 // is left rejected. Photos and videos that save normally behave exactly as before. (src/waste/offline/wasteSyncEngine.ts +
 // src/waste/NewWasteReportPage.tsx)
 import 'fake-indexeddb/auto';
@@ -21,7 +21,7 @@ import {
   waitForWasteWorker,
   type WasteEngineDeps,
 } from '../src/waste/offline/wasteSyncEngine';
-import { deleteDraft, deleteMedia, getDraft, listDrafts, listMediaForOwner } from '../src/waste/offline/wasteDb';
+import { deleteDraft, deleteMedia, getDraft, listDrafts, listMediaForOwner, resetFileStorageForTests } from '../src/waste/offline/wasteDb';
 
 const OWNER = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const PRIVATE_TAB = 'Error preparing Blob/File data to be stored in object store'; // WebKit's own message (ephemeral session)
@@ -69,6 +69,7 @@ beforeEach(async () => {
   calls.small = [];
   calls.video = [];
   unhandled = [];
+  resetFileStorageForTests(); // each test starts as a fresh page load (a refusal makes later files skip straight to plain data)
   process.on('unhandledRejection', onUnhandled);
   setWasteEngineDepsForTests(deps);
 });
@@ -96,7 +97,7 @@ test('PHOTO not saved: not added, nothing queued or uploaded, a plain message - 
   }
   assert.deepEqual(result, {
     ok: false,
-    message: 'This photo couldn’t be saved on this phone, so it hasn’t been added. If you’re using a private browsing tab, open the app in a normal tab and add it again.',
+    message: 'This photo couldn’t be saved on this phone, so it hasn’t been added. Your report and the photos and videos already added are kept. Try adding it again; if it still can’t be saved, check the phone has free storage space.',
   });
   await settle();
   assert.deepEqual(await listWasteMedia(reportId), [], 'no partly created record');
@@ -115,17 +116,18 @@ test('VIDEO not saved: not added, nothing queued or uploaded, the video message'
     restore();
   }
   assert.equal(result.ok, false);
-  assert.match((result as { message: string }).message, /^This video couldn’t be saved on this phone, so it hasn’t been added\. If you’re using a private browsing tab/);
+  assert.match((result as { message: string }).message, /^This video couldn’t be saved on this phone, so it hasn’t been added\. Your report and the photos and videos already added are kept\. Try adding it again/);
+  assert.doesNotMatch((result as { message: string }).message, /private/i, 'a refused save is not taken to mean a private tab');
   await settle();
   assert.deepEqual(await listWasteMedia(reportId), []);
   assert.deepEqual([calls.small.length, calls.video.length], [0, 0], 'neither the video nor its poster is uploaded');
   assert.deepEqual(unhandled, []);
 });
 
-test('OUT OF SPACE: says so (not the private-tab advice)', async () => {
+test('OUT OF SPACE: says so', async () => {
   assert.equal(
     mediaNotSavedMessage('video', new DOMException('quota', 'QuotaExceededError')),
-    'This video couldn’t be saved on this phone, so it hasn’t been added: the phone is out of storage space. Free up some space and add it again.',
+    'This video couldn’t be saved on this phone, so it hasn’t been added: the phone is out of storage space. Your report and the photos and videos already added are kept. Free up some space and add it again.',
   );
   const reportId = await draft();
   const restore = refuseMediaWrites('QuotaExceededError', 'The quota has been exceeded.');

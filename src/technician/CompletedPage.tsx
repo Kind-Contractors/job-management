@@ -39,11 +39,21 @@ export function PhotoProblems({ photos, onRetry, onRemove }: { photos: PendingPh
   );
 }
 import TechnicianVideos from './TechnicianVideos';
+import FestiveConfetti from '../components/festive/FestiveConfetti';
 
 interface CompletedNavState {
   photoCount?: number;
   onSiteStart?: string;
   onSiteEnd?: string;
+}
+
+/**
+ * Christmas confetti on "Job completed - Sent to the office" only when the technician got here by completing the job (Complete
+ * job navigates here WITH state) - not when the screen is reopened later or reached by the "already completed" redirect, which
+ * carry none. It waits for the server to hold the report, so it plays the moment the report actually reaches the office.
+ */
+export function shouldCelebrateCompletion(isSyncedToServer: boolean, navState: unknown): boolean {
+  return isSyncedToServer && navState != null;
 }
 
 const timeFormatter = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -192,6 +202,7 @@ export default function CompletedPage() {
         <div className="flex-none border-b border-teal-700/40 bg-teal-100 px-4 py-3">
           <h1 className="font-heading text-lg font-semibold text-teal-700">Job completed</h1>
           <div className="text-[12.5px] text-teal-700">Sent to the office</div>
+          {shouldCelebrateCompletion(isSyncedToServer, location.state) && <FestiveConfetti placement="fixed" />}
         </div>
       ) : (
         <div className="flex-none border-b border-due/40 bg-due/10 px-4 py-3">

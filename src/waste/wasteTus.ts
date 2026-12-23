@@ -10,6 +10,7 @@
 //     lost (used to give another report's video its turn).
 // A paused upload rejects with UploadPausedError; it is not a failure.
 import { UploadError } from '../lib/reportVideoUpload';
+import { readRange, type MediaBytes } from './storedFile';
 
 export class UploadPausedError extends Error {
   readonly reason: 'signal' | 'turn';
@@ -25,7 +26,8 @@ export interface WasteTusArgs {
   apiKey: string;
   bucket: string;
   objectName: string;
-  file: Blob;
+  /** The file itself, or one kept as plain data parts on the phone (read a chunk at a time - never whole). */
+  file: MediaBytes;
   contentType: string;
   /** Read fresh before every request, so a long upload survives a token refresh. */
   getAccessToken: () => Promise<string>;
@@ -62,11 +64,11 @@ export const NO_PROGRESS_LIMIT = 2;
  * which tus reports as an error and the engine handles as a read problem (checked again, never counted as uploaded).
  */
 export const inMemoryChunks = {
-  openFile: async (input: Blob) => ({
+  openFile: async (input: MediaBytes) => ({
     size: input.size,
     slice: async (start: number, end: number) => {
       const stop = Math.min(end, input.size);
-      const bytes = await input.slice(start, stop).arrayBuffer();
+      const bytes = await readRange(input, start, stop);
       return { value: new Blob([bytes], { type: input.type }), done: stop >= input.size };
     },
     close: () => undefined,
@@ -98,7 +100,10 @@ export async function wasteResumableUpload(args: WasteTusArgs): Promise<void> {
       settled = true;
       fn();
     };
-    const upload: InstanceType<typeof Upload> = new Upload(args.file, {
+    // tus's types accept only File/Blob/Buffer/a stream reader, but a StoredFile (data parts) is also given here. tus hands the file
+    // only to our own fileReader (inMemoryChunks reads both kinds of MediaBytes) and to its fingerprint, which is not used
+    // (storeFingerprintForResuming: false) - so this cast changes the types only, not what runs.
+    const upload: InstanceType<typeof Upload> = new Upload(args.file as ConstructorParameters<typeof Upload>[0], {
       endpoint: args.endpoint,
       uploadUrl: args.uploadUrl ?? null,
       // The engine retries with its own pauses; tus only covers a brief blip within one attempt.

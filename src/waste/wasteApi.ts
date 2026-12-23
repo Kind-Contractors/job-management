@@ -4,6 +4,7 @@ import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabaseClient';
 import { resumableEndpoint } from '../lib/reportVideoUpload';
 import { wasteResumableUpload } from './wasteTus';
+import type { MediaBytes } from './storedFile';
 import { WASTE_BUCKET, type WasteMediaKind, type WastePhase } from './wasteRules';
 
 /** A database refusal (with its Postgres code) or a failed call - the code tells a permanent refusal from a dropped connection. */
@@ -71,14 +72,15 @@ export interface VideoUploadOptions {
  * waste reporter's own uploader (./wasteTus.ts), which can PAUSE without deleting the upload from the server; the shared Job Reports
  * uploader is not used here and is unchanged.
  */
-export async function uploadVideoFile(path: string, blob: Blob, contentType: string, options: VideoUploadOptions): Promise<void> {
+export async function uploadVideoFile(path: string, file: MediaBytes, contentType: string, options: VideoUploadOptions): Promise<void> {
   await wasteResumableUpload({
     endpoint: resumableEndpoint(import.meta.env.VITE_SUPABASE_URL as string),
     apiKey: import.meta.env.VITE_SUPABASE_ANON_KEY as string,
     bucket: WASTE_BUCKET,
     objectName: path,
-    // A slice (no copy), as for photos: Safari 26 can send an empty body for a stored File itself (WebKit bug 319985).
-    file: blob.slice(0, blob.size, contentType),
+    // A slice (no copy), as for photos: Safari 26 can send an empty body for a stored File itself (WebKit bug 319985). A video kept
+    // as plain data parts (offline/wasteDb.ts) is read from them one chunk at a time.
+    file: file instanceof Blob ? file.slice(0, file.size, contentType) : { size: file.size, type: contentType, read: file.read },
     contentType,
     getAccessToken: currentAccessToken,
     uploadUrl: options.tusUrl,

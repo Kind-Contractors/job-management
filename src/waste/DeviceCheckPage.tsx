@@ -11,6 +11,7 @@ const mb = (n: number | null | undefined) => (n == null ? '–' : `${Math.round(
 /** The facts shown before sending: exactly the report that would be sent, in plain rows. */
 export function DeviceCheckSummary({ report }: { report: DeviceCheckReport }) {
   const b = report.indexedDb.blob;
+  const d = report.indexedDb.arrayBuffer;
   const est = typeof report.storage.estimate === 'object' ? report.storage.estimate : null;
   const rows: [string, string][] = [
     ['Device', `${report.device.category}${report.device.iosVersionReported ? ` · iOS ${report.device.iosVersionReported} (as reported)` : ''}`],
@@ -22,6 +23,8 @@ export function DeviceCheckSummary({ report }: { report: DeviceCheckReport }) {
     ['Simple record saved and read', `${yesNo(report.indexedDb.plainObject.ok && report.indexedDb.plainObject.readBack)}`],
     ['Test file saved', `${yesNo(b.ok)} (${b.transaction}${b.error ? ` · ${b.error.name ?? ''}: ${b.error.message ?? ''}` : ''})`],
     ['Test file read back intact', b.readBack ? `${yesNo(b.bytesMatch)} (${b.bytes} bytes${b.hashMatches != null ? `, fingerprint ${b.hashMatches ? 'matches' : 'differs'}` : ''})` : '–'],
+    ['Test data saved (backup way)', d ? `${yesNo(d.ok)} (${d.transaction}${d.error ? ` · ${d.error.name ?? ''}: ${d.error.message ?? ''}` : ''})` : '–'],
+    ['Test data read back intact', d?.readBack ? `${yesNo(d.bytesMatch)} (${d.bytes} bytes)` : '–'],
     ['Test records removed', yesNo(report.indexedDb.cleanup.ok)],
     ['Last photo/video save problem', report.lastMediaSaveError ? `${report.lastMediaSaveError.kind}: ${report.lastMediaSaveError.name ?? ''} ${report.lastMediaSaveError.message ?? ''}` : 'none this visit'],
     ['App version', `${report.appVersion} (${report.environment})`],

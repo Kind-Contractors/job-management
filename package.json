@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "test": "node tests/run.mjs",
     "scan:secrets": "node scripts/scan-secrets.mjs",
-    "scan:secrets:staged": "node scripts/scan-secrets.mjs --staged"
+    "scan:secrets:staged": "node scripts/scan-secrets.mjs --staged",
+    "test:browser": "node tests/browser/wasteMediaStorage.browser.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.112.4",

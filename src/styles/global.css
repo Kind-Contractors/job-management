@@ -172,3 +172,131 @@ button {
     opacity: 0.4;
   }
 }
+
+/*
+ * Christmas 2026 (src/lib/christmas.ts, src/components/festive/). Temporary: the components render nothing after 26 December
+ * 2026, so these rules then match nothing. Decorations never take clicks (pointer-events: none) and sit below every drawer and
+ * dialog (z-38; the drawers use z-40, dialogs z-50 and up) and behind the header's own items (z-39, see below). Only
+ * transform/opacity are animated.
+ */
+:root {
+  --kc-xmas-gold: #d4a537;
+  --kc-xmas-red: #b8322a;
+  --kc-xmas-green: #1f5a3f;
+  --kc-xmas-snow: #fbfaf5;
+}
+
+.kc-lights {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 38;
+  height: 8px;
+  overflow: hidden;
+  pointer-events: none;
+  /* The wire: one gentle sag every 28px. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='8'%3E%3Cpath d='M0 1Q14 3.5 28 1' fill='none' stroke='%231c281c' stroke-opacity='.45' stroke-width='.9'/%3E%3C/svg%3E");
+  background-repeat: repeat-x;
+}
+.kc-lights__row {
+  display: flex;
+  padding-left: 12px;
+}
+.kc-bulb {
+  flex: none;
+  width: 5px;
+  height: 6px;
+  margin-top: 1px;
+  margin-right: 23px;
+  border-radius: 50% 50% 48% 48% / 40% 40% 60% 60%;
+  background: var(--kc-bulb);
+  box-shadow: 0 0 4px 1px color-mix(in srgb, var(--kc-bulb) 55%, transparent);
+  animation: kc-twinkle 2.6s ease-in-out infinite;
+}
+.kc-bulb::before {
+  content: '';
+  display: block;
+  width: 4px;
+  height: 2px;
+  margin: -1px auto 0;
+  background: #3c4436;
+}
+.kc-bulb--red { --kc-bulb: var(--kc-xmas-red); }
+.kc-bulb--gold { --kc-bulb: var(--kc-xmas-gold); }
+.kc-bulb--green { --kc-bulb: #3f8a5a; }
+.kc-bulb--snow { --kc-bulb: var(--kc-xmas-snow); }
+
+@keyframes kc-twinkle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+/*
+ * The sleigh crosses the header once every two minutes (first 4s after the app opens; ~10s per crossing). It flies BEHIND the
+ * header's own items - logo, labels, date, name, buttons - never over them: those are raised just above it below. The one
+ * exception is the manager's search box, which it passes over (agreed 2026-12-18: the manager's header is otherwise so full that
+ * the sleigh was hidden for most of its trip); clicks and typing go straight through it.
+ */
+.kc-sleigh-lane {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 38;
+  height: 46px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.kc-sleigh {
+  position: absolute;
+  top: 12px;
+  left: 0;
+  transform: translateX(-90px);
+  animation: kc-sleigh-fly 120s linear 4s infinite;
+  will-change: transform;
+}
+.kc-sleigh svg {
+  display: block;
+  animation: kc-sleigh-bob 1.4s ease-in-out infinite;
+}
+@keyframes kc-sleigh-fly {
+  0% { transform: translateX(-90px); }
+  8.5%, 100% { transform: translateX(calc(100vw + 10px)); }
+}
+@keyframes kc-sleigh-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+
+/*
+ * While the decorations are showing, each item in a header sits just above them (z-39, still below every drawer and dialog) on
+ * the header's own colour, so the sleigh and lights pass behind it. In the base layer, so an item's own utilities still win
+ * (a badge's tint, a hover colour, the Change password dialog's fixed/z-50). The manager's search column (its only flex-1 item)
+ * is left as it is, so the sleigh flies over the search box (see above).
+ */
+@layer base {
+  body:has(.kc-festive[data-role]) header > :not(.flex-1) {
+    position: relative;
+    z-index: 39;
+    background-color: var(--color-neutral-100);
+  }
+}
+
+/*
+ * No narrow-screen hiding: on every screen size, for every role, the lights and sleigh pass BEHIND the header's items (raised
+ * above them in the base layer above), so they can never cover a button - however a phone header wraps. (Until 2026-12-18 they
+ * were hidden on phones for the technician and waste reporter, which meant those roles never saw them.)
+ */
+
+/* Turned off from the Christmas message, or by the device's reduced-motion setting (belt and braces for the hook). */
+.kc-motion-off,
+.kc-motion-off * {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .kc-festive,
+  .kc-festive * {
+    animation: none !important;
+  }
+}

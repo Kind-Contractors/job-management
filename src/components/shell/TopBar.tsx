@@ -3,6 +3,7 @@ import { useLocation, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthProvider';
 import ChangePasswordDialog from '../../auth/ChangePasswordDialog';
 import LogoutButton from './LogoutButton';
+import ChristmasGiftButton from '../festive/ChristmasGift';
 import kindContractorsLogo from '../../assets/kind_Contractors_logo.png';
 
 /**
@@ -94,6 +95,7 @@ export default function TopBar() {
           </i>
           <span className="hidden lg:inline">{email}</span>
         </span>
+        <ChristmasGiftButton />
         <button
           onClick={() => setChangingPassword(true)}
           className="cursor-pointer border border-neutral-300 px-2 py-1 text-[11px] whitespace-nowrap text-neutral-600 hover:bg-neutral-200"

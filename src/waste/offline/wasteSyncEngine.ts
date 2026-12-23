@@ -55,11 +55,14 @@ import {
   listMediaForReport,
   putDraft,
   putMedia,
+  removeLeftoverParts,
+  storedFileOf,
   updateDraftIfPresent,
   updateMediaIfPresent,
   type WasteDraft,
   type WasteMedia,
 } from './wasteDb';
+import { readRange, toBlob, type MediaBytes } from '../storedFile';
 
 /** Everything the engine reaches out to, so tests can replace the network and the clock. */
 export interface WasteEngineDeps {
@@ -67,7 +70,7 @@ export interface WasteEngineDeps {
   now: () => Date;
   newId: () => string;
   uploadSmallFile: (path: string, blob: Blob, contentType: string, signal?: AbortSignal) => Promise<void>;
-  uploadVideoFile: (path: string, blob: Blob, contentType: string, options: VideoUploadOptions) => Promise<void>;
+  uploadVideoFile: (path: string, file: MediaBytes, contentType: string, options: VideoUploadOptions) => Promise<void>;
   checkUploadedFile: (path: string) => Promise<FileCheckOutcome>;
   removeFiles: (paths: string[]) => Promise<void>;
   submitReport: (input: SubmitWasteReportInput) => Promise<{ created: boolean }>;
@@ -78,7 +81,7 @@ export interface WasteEngineDeps {
   /** How long a video may upload before it gives its turn to another report's waiting video (at a confirmed chunk boundary). */
   videoTurnMs: number;
   /** Whether a saved file can still be read from the phone. */
-  isReadable: (blob: Blob) => Promise<boolean>;
+  isReadable: (file: MediaBytes) => Promise<boolean>;
 }
 
 const defaultDeps: WasteEngineDeps = {
@@ -94,7 +97,7 @@ const defaultDeps: WasteEngineDeps = {
   readVideoMetadata,
   stallMs: 120_000,
   videoTurnMs: 4 * 60_000,
-  isReadable: (blob) => blobReadable(blob),
+  isReadable: (file) => blobReadable(file),
 };
 let deps: WasteEngineDeps = defaultDeps;
 
@@ -331,11 +334,19 @@ export async function addWasteMedia(reportId: string, phase: WastePhase, kind: W
     createdAt: deps.now().toISOString(),
   };
   try {
-    await putMedia(media);
+    media.storage = await putMedia(media);
   } catch (err) {
     // Not saved on the phone (its save was rolled back as a whole, so nothing was stored): it is NOT added and nothing is queued.
     lastMediaSaveError = { kind: pick.kind, name: errName(err), message: errMessage(err), at: deps.now().toISOString() };
     return { ok: false, message: mediaNotSavedMessage(pick.kind, err) };
+  }
+  // A save can take a few seconds (a big video kept as plain data). If the report was sent or discarded meanwhile (another tab - this
+  // one waits for saves before Send), the file must not join it after the fact: it is taken out again and he is told.
+  const after = await getDraft(ownerId, reportId);
+  if (!after || after.submitRequested) {
+    await deleteMedia(id);
+    notify();
+    return { ok: false, message: after ? 'This report was sent while the file was being saved, so it wasn’t added.' : 'This report is no longer on this phone.' };
   }
   notify();
   kick();
@@ -363,15 +374,18 @@ const errMessage = (err: unknown): string | null => {
 };
 
 /**
- * Why a picked file could not be saved on the phone, in plain words. Out of space says so; anything else most often means a private
- * browsing tab (Safari's private tabs cannot keep photos or videos for the app), so it says what to do about that.
+ * Why a picked file could not be saved on the phone, in plain words - only after BOTH ways of keeping it failed (as a file, then as
+ * plain data: offline/wasteDb.ts putMedia). Out of space says so. Otherwise it claims no cause it can't know (a refused file is NOT
+ * taken to mean a private tab - plain data saves there too): it says what is safe and what to try. Either way the report and the
+ * files already added are untouched, and it says so.
  */
 export function mediaNotSavedMessage(kind: WasteMediaKind, err: unknown): string {
   const what = kind === 'photo' ? 'photo' : 'video';
+  const safe = 'Your report and the photos and videos already added are kept.';
   if ((err as { name?: unknown } | null)?.name === 'QuotaExceededError') {
-    return `This ${what} couldn’t be saved on this phone, so it hasn’t been added: the phone is out of storage space. Free up some space and add it again.`;
+    return `This ${what} couldn’t be saved on this phone, so it hasn’t been added: the phone is out of storage space. ${safe} Free up some space and add it again.`;
   }
-  return `This ${what} couldn’t be saved on this phone, so it hasn’t been added. If you’re using a private browsing tab, open the app in a normal tab and add it again.`;
+  return `This ${what} couldn’t be saved on this phone, so it hasn’t been added. ${safe} Try adding it again; if it still can’t be saved, check the phone has free storage space.`;
 }
 
 /**
@@ -430,9 +444,26 @@ export async function retryWasteMedia(mediaId: string): Promise<void> {
   kick();
 }
 
+/**
+ * What every version of this engine records when a file has nothing saved. A file kept as plain data parts always has its bytes (it is
+ * never saved empty), but a version from before parts existed reads it as having no file - so this mark on such a file means an OLDER
+ * version (another tab still open on it, or a rollback) touched it, not that anything is missing. It is read again and carries on.
+ */
+const NOTHING_SAVED = 'Nothing saved for this file';
+const markedByOlderVersion = (m: WasteMedia) => m.storage === 'bytes' && m.failureKind === 'unreadable' && m.lastErrorDetail === NOTHING_SAVED;
+
+/** Clears older versions' marks (see NOTHING_SAVED) from files whose parts read fine. True if any file goes back to waiting. */
+async function healOlderVersionMarks(media: WasteMedia[]): Promise<boolean> {
+  let healed = false;
+  for (const m of media) if (markedByOlderVersion(m) && !claimed.has(m.id) && (await recheckUnreadable(m))) healed = true;
+  if (healed) notify();
+  return healed;
+}
+
 /** Reads an unreadable-marked file again; if it can be read now it goes back to waiting (true). */
 async function recheckUnreadable(m: WasteMedia): Promise<boolean> {
-  if (fileMissing(m.blob) || !(await deps.isReadable(m.blob))) return false;
+  const file = storedFileOf(m);
+  if (fileMissing(file) || !(await deps.isReadable(file))) return false;
   await updateMediaIfPresent({
     ...m,
     status: 'pending',
@@ -579,7 +610,8 @@ async function runLane(lane: UploadLane): Promise<void> {
   if (!ownerId) return;
   for (let i = 0; i < MAX_ITEMS_PER_ROUND; i++) {
     if (!deps.isOnline() || getCurrentUserId() !== ownerId) return;
-    const [media, drafts] = await Promise.all([listMediaForOwner(ownerId), listDrafts(ownerId)]);
+    const [listed, drafts] = await Promise.all([listMediaForOwner(ownerId), listDrafts(ownerId)]);
+    const media = (await healOlderVersionMarks(listed)) ? await listMediaForOwner(ownerId) : listed;
     snapshot = media;
     const next = pickNext(lane, media, drafts.map((d) => d.reportId), state.lastServedReport, deps.now().getTime(), claimed);
     if (!next) return;
@@ -694,13 +726,13 @@ async function permanentFailure(m: WasteMedia, message: string, failureKind: 're
 
 export const UNREADABLE_MESSAGE = 'This file can’t be read from your phone. Remove it and add it again.';
 
-/** True when the saved file can still be read from the phone's storage (its first and last byte). */
-export async function blobReadable(blob: Blob | null | undefined): Promise<boolean> {
+/** True when the saved file can still be read from the phone's storage (its first, middle and last byte), however it is kept. */
+export async function blobReadable(file: MediaBytes | null | undefined): Promise<boolean> {
   try {
-    if (!blob || blob.size === 0) return false;
-    await blob.slice(0, 1).arrayBuffer();
-    if (blob.size > 2) await blob.slice(Math.floor(blob.size / 2), Math.floor(blob.size / 2) + 1).arrayBuffer();
-    if (blob.size > 1) await blob.slice(blob.size - 1).arrayBuffer();
+    if (!file || file.size === 0) return false;
+    await readRange(file, 0, 1);
+    if (file.size > 2) await readRange(file, Math.floor(file.size / 2), Math.floor(file.size / 2) + 1);
+    if (file.size > 1) await readRange(file, file.size - 1, file.size);
     return true;
   } catch {
     return false;
@@ -726,8 +758,8 @@ const READ_RECHECK_MS = [30_000, 2 * 60_000, 5 * 60_000];
 export const READ_RETRY_MESSAGE = 'This file couldn’t be read from your phone just now. It will be checked again.';
 
 /** The file is plainly gone: nothing saved, or saved empty. No later check can bring it back. */
-function fileMissing(blob: Blob | null | undefined): boolean {
-  return !blob || blob.size === 0;
+function fileMissing(file: MediaBytes | null | undefined): file is null | undefined {
+  return !file || file.size === 0;
 }
 
 async function readFailure(m: WasteMedia, detail: string): Promise<void> {
@@ -737,7 +769,7 @@ async function readFailure(m: WasteMedia, detail: string): Promise<void> {
   const longEnough = now.getTime() - Date.parse(first) >= UNREADABLE_AFTER_MS;
   progressById.delete(m.id);
   bytesById.delete(m.id);
-  if (fileMissing(m.blob) || (failures >= UNREADABLE_AFTER_CHECKS && longEnough)) {
+  if (fileMissing(storedFileOf(m)) || (failures >= UNREADABLE_AFTER_CHECKS && longEnough)) {
     await updateMediaIfPresent({
       ...m,
       status: 'failed',
@@ -791,7 +823,8 @@ function failureReason(err: unknown, status: number | null): { reason: string; d
 
 async function processMedia(start: WasteMedia, lane: UploadLane): Promise<void> {
   // A file that can't be read can't upload - but one failed read is not proof (see readFailure).
-  if (!(await deps.isReadable(start.blob))) return readFailure(start, fileMissing(start.blob) ? 'Nothing saved for this file' : 'Reading the saved file failed');
+  const file = storedFileOf(start);
+  if (fileMissing(file) || !(await deps.isReadable(file))) return readFailure(start, fileMissing(file) ? NOTHING_SAVED : 'Reading the saved file failed');
 
   let m: WasteMedia = { ...start, ...READ_OK, status: 'uploading', pausedForTurn: false };
   if (!(await updateMediaIfPresent(m))) return;
@@ -836,7 +869,7 @@ async function processMedia(start: WasteMedia, lane: UploadLane): Promise<void> 
     try {
       if (m.kind === 'video') {
         await withStallGuard(fileStage, (touch, signal) =>
-          deps.uploadVideoFile(m.storagePath, m.blob, m.mime, {
+          deps.uploadVideoFile(m.storagePath, file, m.mime, {
             tusUrl: m.tusUrl,
             signal,
             onUploadUrl: (url) => {
@@ -864,7 +897,8 @@ async function processMedia(start: WasteMedia, lane: UploadLane): Promise<void> 
         );
         m = { ...current, fileUploaded: true, tusUrl: null };
       } else {
-        await withStallGuard(fileStage, (_touch, signal) => deps.uploadSmallFile(m.storagePath, m.blob, m.mime, signal));
+        const photo = await toBlob(file, m.mime);
+        await withStallGuard(fileStage, (_touch, signal) => deps.uploadSmallFile(m.storagePath, photo, m.mime, signal));
         m = { ...m, fileUploaded: true };
       }
     } catch (err) {
@@ -894,7 +928,7 @@ async function processMedia(start: WasteMedia, lane: UploadLane): Promise<void> 
         return transientFailure(current, reason, { tusUrl: null, bytesConfirmed: 0 }, detail);
       } else {
         // No answer from the server: the network - unless the phone can't read the file just now (checked again, not given up).
-        if (status == null && !(await deps.isReadable(current.blob))) return readFailure(current, `Reading the saved file failed during the upload (${detail})`);
+        if (status == null && !(await deps.isReadable(file))) return readFailure(current, `Reading the saved file failed during the upload (${detail})`);
         return transientFailure(current, reason, {}, detail);
       }
     }
@@ -1033,7 +1067,9 @@ export function startWasteSyncEngine(): void {
 export async function recoverAfterRestart(): Promise<void> {
   const ownerId = getCurrentUserId();
   if (!ownerId) return;
-  let changed = false;
+  // Parts of a file whose save never finished (the app was closed mid-save) are not part of any report: removed (best effort).
+  await removeLeftoverParts().catch(() => undefined);
+  let changed = await healOlderVersionMarks(await listMediaForOwner(ownerId));
   for (const m of await listMediaForOwner(ownerId)) {
     if (claimed.has(m.id)) continue;
     if (m.status === 'uploading' || m.status === 'checking' || m.pausedForTurn) {
@@ -1078,12 +1114,14 @@ export interface WasteSyncStatus {
   waitingReports: number;
   /** Of those, reports the server refused. */
   refusedReports: number;
+  /** Files still to upload that are kept as plain data (the browser refused to keep them as files) - see KeptInBrowserNotice. */
+  keptAsData: number;
 }
 
 async function computeStatus(): Promise<WasteSyncStatus> {
   const online = typeof navigator === 'undefined' ? true : navigator.onLine;
   const ownerId = getCurrentUserId();
-  if (!ownerId) return { online, uploading: 0, failed: 0, waitingReports: 0, refusedReports: 0 };
+  if (!ownerId) return { online, uploading: 0, failed: 0, waitingReports: 0, refusedReports: 0, keptAsData: 0 };
   const [media, drafts] = await Promise.all([listMediaForOwner(ownerId), listDrafts(ownerId)]);
   const waiting = drafts.filter((d) => d.submitRequested);
   return {
@@ -1092,11 +1130,12 @@ async function computeStatus(): Promise<WasteSyncStatus> {
     failed: media.filter((m) => m.status === 'failed' && m.permanentFailure).length,
     waitingReports: waiting.length,
     refusedReports: waiting.filter((d) => d.permanentFailure).length,
+    keptAsData: media.filter((m) => m.storage === 'bytes' && m.status !== 'ready').length,
   };
 }
 
 export function useWasteSyncStatus(): WasteSyncStatus {
-  const [status, setStatus] = useState<WasteSyncStatus>({ online: true, uploading: 0, failed: 0, waitingReports: 0, refusedReports: 0 });
+  const [status, setStatus] = useState<WasteSyncStatus>({ online: true, uploading: 0, failed: 0, waitingReports: 0, refusedReports: 0, keptAsData: 0 });
   // Subscribes to the engine (an external store) and to the browser's online/offline events.
   useEffect(() => {
     let cancelled = false;
