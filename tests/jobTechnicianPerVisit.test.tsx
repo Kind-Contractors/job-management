@@ -99,9 +99,10 @@ test('UNASSIGNED booking stays possible: createVisit accepts no technician (plai
   const repo = src('src', 'repository', 'techniciansRepository.ts');
   assert.match(repo, /technicianId: string \| null,\n\s+scheduledDate: string,/);
   assert.match(repo, /job_id: jobId,\n\s+technician_id: technicianId,/);
-  // The Monthly plan and drawer only require a date to book.
-  assert.match(src('src', 'components', 'monthlyPlan', 'MonthlyPlanRow.tsx'), /disabled=\{!date \|\| bookMutation\.isPending\}/);
-  assert.match(src('src', 'components', 'jobs', 'JobInspectorDrawer.tsx'), /disabled=\{!visitDate \|\| bookVisitMutation\.isPending\}/);
+  // The Monthly plan and drawer only require a date to book (the Monthly plan row also waits while the month's route plan loads -
+  // never for a technician).
+  assert.match(src('src', 'components', 'monthlyPlan', 'MonthlyPlanRow.tsx'), /disabled=\{!date \|\| bookMutation\.isPending \|\| planningPending\}/);
+  assert.match(src('src', 'components', 'jobs', 'JobInspectorDrawer.tsx'), /disabled=\{!visitDate \|\| bookVisitMutation\.isPending \|\| planConflict\.conflict != null \|\| planConflict\.pending\}/); // + no booking over an active route plan
 });
 
 test('SCHEDULE ROW: booking from a technician\'s row still pre-fills that technician', () => {

@@ -16,6 +16,7 @@ import SearchableSelect from '../shared/SearchableSelect';
 import JobCreator from '../jobs/JobCreator';
 import CancelWorkDialog from '../jobs/CancelWorkDialog';
 import { backdropDismiss } from '../../lib/dialogHooks';
+import { PlanConflictNote, usePlanBookingConflict } from '../routePlanning/usePlanBookingConflict';
 
 const DATE_HEADER_FORMAT = new Intl.DateTimeFormat('en-GB', {
   weekday: 'long',
@@ -144,6 +145,9 @@ export default function ScheduleDayDrawer({
   );
 
   const selectedBuilding = buildingId ? buildingById.get(buildingId) : undefined;
+
+  // A job already waiting in this month's active route plan is booked by publishing the plan - not here (no double booking).
+  const planConflict = usePlanBookingConflict(jobId || null, dateISO);
 
   const bookMutation = useMutation({
     mutationFn: () => {
@@ -416,12 +420,13 @@ export default function ScheduleDayDrawer({
 
         <TimeRangeFields start={visitStart} end={visitEnd} onChange={(s, e) => { setVisitStart(s); setVisitEnd(e); }} label="Visit" disabled={bookMutation.isPending} />
 
+        {planConflict.conflict && <PlanConflictNote conflict={planConflict.conflict} />}
         <button
           onClick={() => {
             setSaveMessage(null);
             bookMutation.mutate();
           }}
-          disabled={!jobId || bookMutation.isPending || timeRangeError(visitStart, visitEnd) != null}
+          disabled={!jobId || bookMutation.isPending || timeRangeError(visitStart, visitEnd) != null || planConflict.conflict != null || planConflict.pending}
           className="cursor-pointer bg-teal px-3 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
         >
           {bookMutation.isPending ? 'Booking…' : 'Save booking'}

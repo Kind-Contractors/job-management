@@ -127,7 +127,7 @@ test('GOOGLE PROPOSAL: placed of eligible, Google\'s own skip reason, not-sent v
   assert.match(h, /Not sent to Google \(2\)/);
   assert.match(h, /data-group="needs_two"/);
   assert.match(h, /Needs two people, but no crew on its dates has two/);
-  assert.match(h, /What to do: On the Crews tab, add a second person/);
+  assert.match(h, /What to do: Under Crews \(step 2\), add a second person/);
   assert.match(h, /data-group="details_not_approved"/);
   assert.match(h, /What to do: Open the visit(&#x27;|')s Routing details/);
   assert.match(h, /Moulsham Lodge - Clean/);
@@ -256,7 +256,7 @@ test('KEEP SKIPS (Google, keep mode): a placed visit Google skipped blocks Use t
   assert.match(h, /Use this route is blocked: 1 placed visit would be taken off its crew-day/);
   assert.match(h, /Google could not fit this visit into its day(&#x27;|’|&rsquo;)s route/);
   assert.match(h, /Eastgate Chambers - Clean/);
-  assert.match(h, /discard this proposal, move or lighten that day on the Plan tab and optimise again - or confirm below/);
+  assert.match(h, /discard this proposal, move or lighten that day on the plan board and optimise again - or confirm below/);
   assert.match(h, /<input type="checkbox"(?![^>]*checked)[^>]*data-testid="optimise-keep-skipped-confirm"/, 'not confirmed by default');
   assert.match(useRoute(h), /disabled=""/, 'blocked until the manager decides');
   assert.match(h, /Discard/, 'discarding stays possible');

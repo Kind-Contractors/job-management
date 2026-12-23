@@ -19,6 +19,7 @@ import { buildGridBlocks, collapseBlocks, type GroupBy } from '../lib/grouping';
 import {
   buildMonthlyPlan,
   monthlyPlanCounts,
+  visitsToBook,
   needsScheduleCount,
   parseMonthPrefix,
   shiftMonthPrefix,
@@ -26,14 +27,27 @@ import {
   type MonthlyPlanKind,
 } from '../lib/monthlyPlan';
 import MonthlyPlanRow, { MONTHLY_PLAN_COLUMNS } from '../components/monthlyPlan/MonthlyPlanRow';
-import { useBuildingRouting, useJobRoutingProfiles } from '../components/routePlanning/routingQueries';
+import { useBuildingRouting, useCrewDays, useJobRoutingProfiles, useRoutePlan, useRouteStops } from '../components/routePlanning/routingQueries';
+import { jobsInActivePlan } from '../lib/planningMembership';
 import { readinessText, routingDetailsHref, routingReadiness } from '../lib/routingForm';
 import JobInspectorDrawer from '../components/jobs/JobInspectorDrawer';
 import JobCreator from '../components/jobs/JobCreator';
 import BandToggle from '../components/shared/BandToggle';
 import { matchesJobSearch } from '../lib/jobSearch';
 import SetScheduleDialog from '../components/monthlyPlan/SetScheduleDialog';
-import RoutePlanningView, { type RoutePlanningTab } from '../components/routePlanning/RoutePlanningView';
+import MonthPlanningWorkspace, { monthRange, type PlanningStep } from '../components/routePlanning/MonthPlanningWorkspace';
+
+/**
+ * Which planning step is open (`?plan=organise|schedule`), or null when the month is shown without the planning panel. An
+ * old Route planning link (`?view=routes&rtab=...`) still lands in the right place: its tabs now live in the panel.
+ */
+export function planningStepFromParams(params: URLSearchParams): { step: PlanningStep; settings: boolean } | null {
+  const plan = params.get('plan');
+  if (plan === 'organise' || plan === 'schedule') return { step: plan, settings: false };
+  if (params.get('view') !== 'routes') return null;
+  const rtab = params.get('rtab');
+  return { step: rtab === 'crews' || rtab === 'plan' ? 'schedule' : 'organise', settings: rtab === 'setup' };
+}
 
 function toISODate(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -103,12 +117,37 @@ export default function MonthlyPlanPage() {
     return text ? { text, href: routingDetailsHref(entry.job.buildingId, entry.job.id) } : null;
   };
 
+  // Jobs already waiting in this month's ACTIVE route plan are booked by publishing it, so their rows offer "In planning" instead
+  // of Book. The same cached queries the planning panel uses. While they load, Book waits; if route planning cannot be loaded
+  // at all (not set up), rows book as before - the database still refuses to publish a plan over a visit booked by hand.
+  const range = useMemo(() => monthRange(monthPrefix), [monthPrefix]);
+  const routePlan = useRoutePlan(range.from, range.to);
+  const planStops = useRouteStops(routePlan.data?.id ?? null);
+  const planCrews = useCrewDays(range.from, range.to);
+  const inPlanning = useMemo(
+    () => jobsInActivePlan(routePlan.data ?? null, planStops.data ?? [], planCrews.data ?? []),
+    [routePlan.data, planStops.data, planCrews.data],
+  );
+  const planningPending = routePlan.isLoading || (routePlan.data != null && planStops.isLoading);
+
   const rows = useMemo(
     () => allRows.filter((j) => (division === 'Both' || j.division === division) && matchesJobSearch(j, q)),
     [allRows, division, q],
   );
   const entries = useMemo(() => buildMonthlyPlan(rows, monthPrefix, todayISO), [rows, monthPrefix, todayISO]);
+  // The planning panel works on the same working set as this list: the selected Division and search. Null when nothing narrows it.
+  const planningScope = useMemo(() => (division !== 'Both' || q ? new Set(rows.map((j) => j.id)) : null), [rows, division, q]);
+  const planningScopeLabel = [division !== 'Both' ? division : null, q ? `search “${q}”` : null].filter(Boolean).join(' · ') || null;
   const counts = useMemo(() => monthlyPlanCounts(entries), [entries]);
+  // Jobs vs visits: a weekly job is one job with several visits this month. Shown only when the two differ.
+  const toBookJobs = counts.due_no_date + counts.carried_over;
+  const toBookVisits = useMemo(() => visitsToBook(entries), [entries]);
+  const visitsNote = toBookVisits !== toBookJobs ? ` (${toBookVisits} visits)` : '';
+  // "In planning" is a part of "to book" (those jobs are booked by publishing the plan), so it is said as such.
+  const toBookInPlanning = useMemo(
+    () => entries.filter((e) => (e.kind === 'due_no_date' || e.kind === 'carried_over') && inPlanning.has(e.job.id)).length,
+    [entries, inPlanning],
+  );
   const needsSchedule = useMemo(() => needsScheduleCount(entries), [entries]);
   // Planned value is the same derivation All Live Jobs uses: price x frequency, with variable-priced jobs
   // counted as excluded rather than guessed at (CLAUDE.md section 14.2).
@@ -159,30 +198,21 @@ export default function MonthlyPlanPage() {
   // Read from allRows, not from the entry that opened it, so the modal shows the job as it stands right now.
   const schedulingJob: JobRow | undefined = allRows.find((j) => j.id === schedulingJobId);
 
-  // Route planning is a separate lens on the same month (`?view=routes`); the plan below is untouched by it.
-  if (searchParams.get('view') === 'routes') {
-    const rtab = searchParams.get('rtab');
-    const tab: RoutePlanningTab = rtab === 'organise' || rtab === 'crews' || rtab === 'plan' || rtab === 'setup' ? rtab : 'occurrences';
-    return (
-      <RoutePlanningView
-        monthPrefix={monthPrefix}
-        monthLabel={monthLabel(monthPrefix)}
-        tab={tab}
-        onTabChange={(t) => setParam('rtab', t === 'occurrences' ? null : t)}
-        onStepMonth={stepMonth}
-        onBackToPlan={() => {
-          const params = new URLSearchParams(searchParams);
-          params.delete('view');
-          params.delete('rtab');
-          setSearchParams(params, { replace: true });
-        }}
-      />
-    );
-  }
+  // Planning happens HERE, in a panel above the month's job list - not on a separate page. The list below stays as it is.
+  const planning = planningStepFromParams(searchParams);
+  const setPlanning = (step: PlanningStep | null) => {
+    const params = new URLSearchParams(searchParams);
+    params.delete('view');
+    params.delete('rtab');
+    if (step) params.set('plan', step);
+    else params.delete('plan');
+    setSearchParams(params, { replace: true });
+  };
 
   return (
     <div className="flex min-h-0 flex-1">
-      <div className="flex min-w-0 flex-1 flex-col">
+      {/* While planning, the whole column scrolls (panel, then the list); otherwise the list scrolls on its own as before. */}
+      <div className={`flex min-w-0 flex-1 flex-col ${planning ? 'overflow-y-auto' : ''}`} data-testid="monthly-plan-page">
         <div className="flex flex-none items-end gap-3.5 px-5 pt-4 pb-3">
           <div>
             <h1 className="font-heading text-[26px] leading-none font-semibold">Monthly plan</h1>
@@ -216,19 +246,23 @@ export default function MonthlyPlanPage() {
                 </button>
               )}
               <span className="text-xs text-neutral-600 tabular-nums">
-                {counts.due_no_date + counts.carried_over} to book · {counts.booked} booked
+                {toBookJobs} job{toBookJobs === 1 ? '' : 's'} to book{visitsNote} · {counts.booked} booked
+                {toBookInPlanning > 0 && ` · ${toBookInPlanning} of them in planning`}
                 {counts.not_determinable > 0 && ` · ${counts.not_determinable} can’t tell`}
                 {needsSchedule > 0 && ` · ${needsSchedule} need a schedule`}
               </span>
             </div>
           </div>
           <div className="ml-auto flex items-start gap-1.5">
-            <button
-              onClick={() => setParam('view', 'routes')}
-              className="cursor-pointer border border-neutral-300 px-2.5 py-1.5 text-xs text-neutral-700 hover:bg-neutral-100"
-            >
-              Route planning
-            </button>
+            {!planning && (
+              <button
+                onClick={() => setPlanning('organise')}
+                className="cursor-pointer border border-teal px-2.5 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-100"
+                data-testid="plan-this-month"
+              >
+                Plan this month
+              </button>
+            )}
             <button
               onClick={() => {
                 // The old band ids mean nothing under the other grouping, so the collapse state goes with them
@@ -256,7 +290,12 @@ export default function MonthlyPlanPage() {
         {/* Four facts about the month, in the house language: square, hairline, tabular figures. Only the two
             that mean WORK take a functional colour; the rest stay neutral (CLAUDE.md section 4). */}
         <div className="grid flex-none grid-cols-2 gap-px border-y border-neutral-300 bg-neutral-300 px-0 lg:grid-cols-4" data-testid="monthly-plan-summary">
-          <SummaryTile label="To book" value={String(counts.due_no_date + counts.carried_over)} note="jobs this month" valueClass="text-due-fg" />
+          <SummaryTile
+            label="To book"
+            value={String(toBookJobs)}
+            note={toBookVisits !== toBookJobs ? `jobs this month · ${toBookVisits} visits` : 'jobs this month'}
+            valueClass="text-due-fg"
+          />
           <SummaryTile label="Booked" value={String(counts.booked)} note={`of ${counts.booked + counts.due_no_date + counts.carried_over} due`} valueClass="text-teal-700" />
           <SummaryTile label="Need a schedule" value={String(needsSchedule)} note="won’t come due" valueClass="text-ink" />
           <SummaryTile
@@ -267,6 +306,27 @@ export default function MonthlyPlanPage() {
           />
         </div>
 
+        {planning && (
+          <MonthPlanningWorkspace
+            // A different month is a different plan: start its panel fresh (unsaved group edits belong to one plan).
+            key={monthPrefix}
+            monthPrefix={monthPrefix}
+            monthLabel={monthLabel(monthPrefix)}
+            step={planning.step}
+            onStepChange={setPlanning}
+            onClose={() => setPlanning(null)}
+            initialSettingsOpen={planning.settings}
+            onOpenJob={(jobId) => openJob(jobId)}
+            todayISO={todayISO}
+            scopeJobIds={planningScope}
+            scopeLabel={planningScopeLabel}
+          />
+        )}
+
+        {/* The month's job list (filters, banner, rows) is the plain Monthly Plan. While planning it is hidden: the panel's own
+            readiness list covers the same jobs, and Close planning brings the list back. */}
+        {!planning && (
+        <>
         <div className="flex flex-none flex-wrap items-center gap-1.5 px-5 pt-3 pb-3">
           {FILTERS.map((f) => {
             const n = f.key === 'all' ? entries.filter(f.match).length : f.key === 'needs_schedule' ? needsSchedule : counts[f.key];
@@ -395,12 +455,17 @@ export default function MonthlyPlanPage() {
                       onOpenJob={openJob}
                       onSetSchedule={setSchedulingJobId}
                       routingHint={routingHint(byJobId.get(block.job.id)!)}
+                      inPlanning={inPlanning.get(block.job.id) ?? null}
+                      planningPending={planningPending}
+                      onOpenPlanning={() => setPlanning('schedule')}
                     />
                   )
                 ),
               )}
             </div>
           </div>
+        )}
+        </>
         )}
       </div>
 

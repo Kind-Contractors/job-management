@@ -1,8 +1,10 @@
-// Planning assistant (Routing Planner, Organise tab) - the instruction Gemini may return, the request sent to it, and the
-// server-side validation of its answer. Pure and self-contained (no imports): used by the routing-ai-plan Edge Function
-// (Deno) and by the app and tests (Node/Vite).
+// Planning assistant (Routing Planner, Organise tab) - the instruction the AI provider (Gemini or Claude) may return, the
+// request sent to it, and the server-side validation of its answer. Pure and self-contained (no imports): used by the
+// routing-ai-plan Edge Function (Deno) and by the app and tests (Node/Vite).
 //
-// Gemini's ONLY job is to turn the manager's words into this instruction. It never sees addresses, postcodes, coordinates,
+// Both providers get the SAME prompt (buildPlanningPrompt) and their answers go through the SAME check
+// (validatePlanningAnswer); only the request envelope differs (geminiPlanningRequest / claudePlanningRequest).
+// The provider's ONLY job is to turn the manager's words into this instruction. It never sees addresses, postcodes, coordinates,
 // prices or job text - just the plan's area names, client names, the month's dates, the current instruction and the
 // (scrubbed) conversation. Every name and date it returns is checked here against that vocabulary: anything it could not
 // match becomes a question to the manager and the instruction stays as it was. JMS does all geography and scheduling.
@@ -46,6 +48,11 @@ export interface PlanningVocabulary {
   /** 'YYYY-MM-DD' - the plan's period. */
   periodFrom: string;
   periodTo: string;
+}
+
+/** The AI provider a stored model name belongs to (planning_messages.model keeps the model name only). */
+export function providerOfModel(model: string | null | undefined): 'gemini' | 'claude' | null {
+  return model?.startsWith('claude-') ? 'claude' : model?.startsWith('gemini-') ? 'gemini' : null;
 }
 
 export const PLAN_PROMPT_VERSION = 'routing-plan-v1';
@@ -117,12 +124,39 @@ export function planningSchema(): Record<string, unknown> {
 
 const weekdayOf = (iso: string) => WEEKDAYS[(new Date(`${iso}T12:00:00Z`).getUTCDay() + 6) % 7];
 
-export function buildPlanningRequest(input: {
+/**
+ * Claude's structured-output schema: the same shape as planningSchema(), with every object closed
+ * (additionalProperties: false) and without minimum/maximum, which Claude's structured outputs do not accept. The ranges are
+ * stated in the instructions and checked by validatePlanningAnswer either way, so both providers end in the same check.
+ */
+export function claudePlanningSchema(): Record<string, unknown> {
+  const strip = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(strip);
+    if (!node || typeof node !== 'object') return node;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+      if (k === 'minimum' || k === 'maximum') continue;
+      out[k] = k === 'properties' ? Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([p, s]) => [p, strip(s)])) : strip(v);
+    }
+    if (out.type === 'object') out.additionalProperties = false;
+    return out;
+  };
+  return strip(planningSchema()) as Record<string, unknown>;
+}
+
+/** What either provider is asked: the same system text (instructions + the plan's vocabulary), history and message. */
+export interface PlanningPrompt {
+  system: string;
+  history: { role: 'manager' | 'assistant'; text: string }[];
+  message: string;
+}
+
+export function buildPlanningPrompt(input: {
   vocab: PlanningVocabulary;
   current: PlanningIntent;
   history: { role: 'manager' | 'assistant'; text: string }[];
   message: string;
-}): Record<string, unknown> {
+}): PlanningPrompt {
   const { vocab } = input;
   const context = [
     `PLAN PERIOD: ${vocab.periodFrom} (${weekdayOf(vocab.periodFrom)}) to ${vocab.periodTo} (${weekdayOf(vocab.periodTo)})`,
@@ -131,11 +165,42 @@ export function buildPlanningRequest(input: {
     `DEFAULT INSTRUCTION:\n${JSON.stringify(DEFAULT_INTENT)}`,
     `CURRENT INSTRUCTION:\n${JSON.stringify(input.current)}`,
   ].join('\n\n');
-  const history = input.history.slice(-MAX_HISTORY).map((m) => ({ role: m.role === 'manager' ? 'user' : 'model', parts: [{ text: m.text }] }));
+  return { system: `${INSTRUCTIONS}\n\n${context}`, history: input.history.slice(-MAX_HISTORY), message: input.message };
+}
+
+/** The Gemini generateContent body for a prompt. */
+export function geminiPlanningRequest(prompt: PlanningPrompt): Record<string, unknown> {
+  const history = prompt.history.map((m) => ({ role: m.role === 'manager' ? 'user' : 'model', parts: [{ text: m.text }] }));
   return {
-    systemInstruction: { parts: [{ text: `${INSTRUCTIONS}\n\n${context}` }] },
-    contents: [...history, { role: 'user', parts: [{ text: input.message }] }],
+    systemInstruction: { parts: [{ text: prompt.system }] },
+    contents: [...history, { role: 'user', parts: [{ text: prompt.message }] }],
     generationConfig: { responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: planningSchema() } } },
+  };
+}
+
+export function buildPlanningRequest(input: Parameters<typeof buildPlanningPrompt>[0]): Record<string, unknown> {
+  return geminiPlanningRequest(buildPlanningPrompt(input));
+}
+
+/**
+ * The Claude Messages API body for a prompt. The conversation must start with the manager and alternate, so a leading assistant turn is dropped and consecutive turns of one role are
+ * joined. Low effort: the answer is a short structured instruction, not open-ended reasoning.
+ */
+export function claudePlanningRequest(prompt: PlanningPrompt, model: string): Record<string, unknown> {
+  const turns: { role: 'user' | 'assistant'; content: string }[] = [];
+  for (const m of [...prompt.history, { role: 'manager' as const, text: prompt.message }]) {
+    const role = m.role === 'manager' ? 'user' : 'assistant';
+    if (!m.text?.trim() || (turns.length === 0 && role === 'assistant')) continue;
+    const last = turns[turns.length - 1];
+    if (last?.role === role) last.content += `\n\n${m.text}`;
+    else turns.push({ role, content: m.text });
+  }
+  return {
+    model,
+    max_tokens: 8000,
+    system: prompt.system,
+    messages: turns,
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: claudePlanningSchema() } },
   };
 }
 

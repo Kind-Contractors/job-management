@@ -14,6 +14,7 @@ import { activeSelection, splitPrimary } from '../../lib/visitTechnicianSelectio
 import ScheduleEditor from './ScheduleEditor';
 import JobEditor from './JobEditor';
 import JobLifecycleDialog, { type JobLifecycleTransition } from './JobLifecycleDialog';
+import { PlanConflictNote, usePlanBookingConflict } from '../routePlanning/usePlanBookingConflict';
 import CancelWorkDialog from './CancelWorkDialog';
 import { describeSchedule, suggestNextDate } from '../../lib/scheduleFormat';
 import { getStatusPresentation } from '../../lib/statusPresentation';
@@ -100,6 +101,8 @@ export default function JobInspectorDrawer({
   // An EMPTY preset is deliberate and distinct from an absent one: it means "this month's date is genuinely not
   // set, choose one". Only an absent preset falls back to today. (`'' ?? x` is `''`, so the empty string survives.)
   const [visitDate, setVisitDate] = useState(presetVisitDate ?? todayISO());
+  // A job already waiting in that month's active route plan is booked by publishing the plan - not here (no double booking).
+  const planConflict = usePlanBookingConflict(job.id, visitDate || null);
   // Selected technician ids in selection order (the first is the visit's primary). Starts empty: each visit gets its own technician(s),
   // chosen when it is booked - the job's old default technician (jobs.default_technician_id) no longer pre-fills it.
   const [visitTechnicianIds, setVisitTechnicianIds] = useState<string[]>([]);
@@ -207,12 +210,13 @@ export default function JobInspectorDrawer({
         />
       </label>
       <VisitTechnicianPicker technicians={technicians} selectedIds={visitTechnicianIds} onChange={setVisitTechnicianIds} />
+      {planConflict.conflict && <PlanConflictNote conflict={planConflict.conflict} />}
       <button
         onClick={() => {
           setBookingMessage(null);
           bookVisitMutation.mutate();
         }}
-        disabled={!visitDate || bookVisitMutation.isPending}
+        disabled={!visitDate || bookVisitMutation.isPending || planConflict.conflict != null || planConflict.pending}
         className="cursor-pointer bg-teal px-3 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
       >
         {bookVisitMutation.isPending ? 'Booking…' : 'Book this visit'}

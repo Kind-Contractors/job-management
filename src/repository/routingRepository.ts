@@ -28,7 +28,7 @@ const RULE_MESSAGES: [RegExp, string][] = [
   [/crew_days_van_date_key/, 'That van already has a crew that day.'],
   [/only be on one crew per day/, 'That person is already on another crew that day.'],
   [/inactive technician on a crew/, 'That technician is deactivated and cannot be put on a crew.'],
-  [/plan an inactive van/, 'That van is not in use. Mark it in use in Setup first.'],
+  [/plan an inactive van/, 'That van is not in use. Mark it in use in Planning settings first.'],
   [/crew_days_second_differs_check/, 'The second person must be someone other than the lead.'],
   [/routing_zones_charge_check/, 'The daily charge cannot be negative.'],
   [/planning_areas_name_key/, 'There is already an area with that name.'],

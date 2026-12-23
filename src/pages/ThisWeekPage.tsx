@@ -24,6 +24,7 @@ import ScheduleTechnicianGrid from '../components/calendar/ScheduleTechnicianGri
 import ScheduleDayDrawer from '../components/calendar/ScheduleDayDrawer';
 import ScheduleHeader from '../components/calendar/ScheduleHeader';
 import ScheduleToolbar from '../components/calendar/ScheduleToolbar';
+import { assertNoPlanBookingConflict } from '../components/routePlanning/usePlanBookingConflict';
 
 const DAY_LABEL = new Intl.DateTimeFormat('en-GB', { weekday: 'long' });
 const RANGE_FORMAT = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -305,8 +306,11 @@ export default function ThisWeekPage() {
 
   const bookMutation = useMutation({
     // technicianId null = booked unassigned (dropped on the "Unassigned" row); a technician is assigned later.
-    mutationFn: ({ jobId, technicianId, date }: { jobId: string; technicianId: string | null; date: string }) =>
-      createVisit(jobId, technicianId, date),
+    // A job waiting in that month's active route plan is booked by publishing the plan - refused here with the reason.
+    mutationFn: async ({ jobId, technicianId, date }: { jobId: string; technicianId: string | null; date: string }) => {
+      await assertNoPlanBookingConflict(jobId, date);
+      return createVisit(jobId, technicianId, date);
+    },
     onSuccess: (_data, variables) => {
       setBookingError(null);
       setPendingDrop(null);

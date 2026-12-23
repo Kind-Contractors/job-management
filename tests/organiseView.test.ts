@@ -124,7 +124,7 @@ const stop = (id: string, jobId: string, over: Partial<RouteStop> = {}): RouteSt
   plannedArrival: null, plannedStart: null, plannedEnd: null, travelMinutes: null, travelKm: null, groupId: null, ...over,
 });
 
-test('visits (with a plan): one per unpublished stop; due occurrences missing from the plan, booked jobs and jobs without a schedule are listed, never dropped', () => {
+test('visits (with a plan): one per unpublished stop; due occurrences missing from the plan are listed; booked jobs and jobs without a schedule are NOT organised (counted / Needs attention instead)', () => {
   const rows = [
     ...sampleRows(),
     row('f', { postcode: 'E2 9RA', buildingRouting: { lat: 51.53, lng: -0.06, geocodeSource: 'postcode' } as any }),
@@ -145,8 +145,14 @@ test('visits (with a plan): one per unpublished stop; due occurrences missing fr
   assert.deepEqual(r.notInPlan.map((o) => o.jobId), ['c', 'f'], 'due, not in the plan (c: its stop was published; f: never added)');
   const byJob = Object.fromEntries(r.notGroupable.map((n) => [n.row.job.id, [n.kind, n.reason]]));
   assert.deepEqual(byJob.f, ['not_in_plan', 'Due 12/01-16/01 but not in the plan yet - add the new due visits to group it']);
-  assert.deepEqual(byJob.g, ['booked', 'Already booked (13/01) - left as it is']);
-  assert.deepEqual(byJob.h, ['no_schedule', 'No schedule set - it cannot be planned until that is fixed']);
+  assert.equal(byJob.g, undefined, 'all booked: counted in the readiness line (monthPlanningSet), not listed in Organise');
+  assert.equal(byJob.h, undefined, 'no schedule: listed under Needs attention (monthPlanningSet), not in Organise');
   assert.deepEqual(byJob.d[0], 'postcode');
-  assert.deepEqual(r.notGroupable.map((n) => n.kind), ['no_postcode', 'postcode', 'not_in_plan', 'not_in_plan', 'no_schedule', 'booked'], 'location problems first');
+  assert.deepEqual(r.notGroupable.map((n) => n.kind), ['no_postcode', 'postcode', 'not_in_plan', 'not_in_plan'], 'location problems first');
+  // A job that already has a stop in the plan is never hidden, even if its schedule has since become a problem or it is now booked.
+  const later = organiseVisits(
+    rows.map((x) => (x.job.id === 'a' ? { ...x, problem: 'no_schedule' as const, occurrences: [], neededCount: 0, readiness: 'cannot_place' as const } : x)),
+    buildingsFor(), [central, east], undefined, new Set(), stops,
+  );
+  assert.ok(later.visits.some((v) => v.key === 's-a'), 'its stop s-a is still shown (and so keeps its group)');
 });

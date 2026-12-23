@@ -3,12 +3,15 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { BuildingRow } from '../../domain/types';
 import type { RoutePlanningRow } from '../../lib/routePlanningRows';
 import {
-  byArea, byBuilding, ddmm, NO_FILTERS, NOT_GROUPABLE_HEADINGS, organiseVisits, pickSelection, type NotGroupableKind, type OrganiseFilters, type OrganiseVisit,
+  byArea, byBuilding, ddmm, LOCATION_KINDS, NO_FILTERS, NOT_GROUPABLE_HEADINGS, organiseVisits, pickSelection, type NotGroupableKind, type OrganiseFilters, type OrganiseVisit,
 } from '../../lib/organiseView';
+import { monthPlanningSet, neededOccurrencesOf } from '../../lib/monthPlanningSet';
+import { editBuildingHref } from '../../lib/routingForm';
+import { Link } from 'react-router-dom';
 import { googleMapsKey } from '../../lib/googleMapsConfig';
 import {
   cleanDraft, commonWindow, createGroup, DEFAULT_SUGGEST, deleteGroup, dropEmptyGroups, mergeGroups, moveStops, renameGroup, sameGrouping,
-  splitByDistance, splitOff, suggestGroups, type GroupablePoint, type GroupingDraft, type SuggestOptions,
+  splitByDistance, splitOff, suggestGroups, withPreservedStops, type GroupablePoint, type GroupingDraft, type SuggestOptions,
 } from '../../lib/planningClusters';
 import { addRouteStops, createRoutePlan, getPlanForPeriod, saveRouteGroups } from '../../repository/routePlansRepository';
 import { currentActor } from '../../repository/routingRepository';
@@ -48,6 +51,11 @@ interface OrganiseTabProps {
   technicians: { id: string; name: string }[];
   /** The restricted browser key for the Google map; the app's own configuration unless a test says otherwise. */
   mapsKey?: string | null;
+  /**
+   * Monthly Plan's working set (its Division and search): only these jobs are shown, suggested or sent to the assistant. Stops of
+   * other jobs stay in the plan and keep their groups - they are only out of view. Null = everything.
+   */
+  scopeJobIds?: ReadonlySet<string> | null;
 }
 
 const READINESS_LABEL: Record<RoutePlanningRow['readiness'], string> = {
@@ -69,7 +77,7 @@ const latest = (xs: string[]) => xs.reduce((a, b) => (b > a ? b : a));
  * from Versions on the Plan tab). Grouping is geography only: it never changes a visit's date, crew, order or lock, and
  * nothing is approved or published from here. Every visit that cannot be grouped is listed with the reason.
  */
-export default function OrganiseTab({ rows, buildings, loading, monthLabel, range, groupDraft, onGroupDraftChange, onOpenJob, technicians, mapsKey: mapsKeyProp }: OrganiseTabProps) {
+export default function OrganiseTab({ rows, buildings, loading, monthLabel, range, groupDraft, onGroupDraftChange, onOpenJob, technicians, mapsKey: mapsKeyProp, scopeJobIds = null }: OrganiseTabProps) {
   const mapsKey = mapsKeyProp === undefined ? googleMapsKey() : mapsKeyProp;
   const queryClient = useQueryClient();
   const areas = usePlanningAreas();
@@ -97,8 +105,11 @@ export default function OrganiseTab({ rows, buildings, loading, monthLabel, rang
   const editable = !!plan && plan.status === 'draft' && !groupsMissing && !!stopsQuery.data && !!groupsQuery.data;
 
   // Everything (unfiltered) for grouping; the filters only decide what is shown.
+  // `all` is the whole plan (drafts, saved memberships and lookups are built from it); `shown` is what is in view - the working set
+  // and this tab's own filters. A stop out of view is never dropped from the draft.
+  const inScopeRows = useMemo(() => (scopeJobIds ? rows.filter((r) => scopeJobIds.has(r.job.id)) : rows), [rows, scopeJobIds]);
   const all = useMemo(() => organiseVisits(rows, buildings, areas.data ?? [], NO_FILTERS, notFound, stops), [rows, buildings, areas.data, notFound, stops]);
-  const shown = useMemo(() => organiseVisits(rows, buildings, areas.data ?? [], filters, notFound, stops), [rows, buildings, areas.data, filters, notFound, stops]);
+  const shown = useMemo(() => organiseVisits(inScopeRows, buildings, areas.data ?? [], filters, notFound, stops), [inScopeRows, buildings, areas.data, filters, notFound, stops]);
   const shownKeys = useMemo(() => new Set(shown.visits.map((v) => v.key)), [shown.visits]);
   const visitByKey = useMemo(() => new Map(all.visits.map((v) => [v.key, v])), [all.visits]);
   const liveStopIds = useMemo(() => new Set((stopsQuery.data ?? []).filter((s) => !s.publishedVisitId).map((s) => s.id)), [stopsQuery.data]);
@@ -129,9 +140,16 @@ export default function OrganiseTab({ rows, buildings, loading, monthLabel, rang
     stopId: v.key, jobId: v.jobId, buildingId: v.buildingId, buildingName: v.row.job.buildingName, lat: v.lat, lng: v.lng,
     postcode: v.row.postcode, area: v.area, windowFrom: v.windowFrom, windowTo: v.windowTo,
   }])), [all.visits]);
+  // What Suggest groups and the assistant may re-group: the visits of the working set only. Every other stop keeps its group
+  // (withPreservedStops) - out of view or not on the map is never a reason to lose one.
+  const scopedPoints = useMemo(
+    () => (scopeJobIds ? new Map([...points].filter(([, p]) => scopeJobIds.has(p.jobId))) : points),
+    [points, scopeJobIds],
+  );
+  const notRegrouped = (stopId: string) => !scopedPoints.has(stopId);
   const assistantPoints: AssistantPoint[] = useMemo(
-    () => [...points.values()].map((p) => ({ ...p, clientName: visitByKey.get(p.stopId)?.row.job.clientName ?? '' })),
-    [points, visitByKey],
+    () => [...scopedPoints.values()].map((p) => ({ ...p, clientName: visitByKey.get(p.stopId)?.row.job.clientName ?? '' })),
+    [scopedPoints, visitByKey],
   );
   const groupOf = useMemo(() => {
     const m = new Map<string, string>();
@@ -171,7 +189,7 @@ export default function OrganiseTab({ rows, buildings, loading, monthLabel, rang
       onGroupDraftChange(null);
       setConflict(false);
       setError(null);
-      setNotice('Groups saved on the draft plan as a new version (Plan > Versions can restore an earlier one). Nothing was booked or published.');
+      setNotice('Groups saved on the draft plan as a new version (Versions, in step 2, can restore an earlier one). Nothing was booked or published.');
       setCheckedGroups(new Set());
       refresh();
     },
@@ -263,14 +281,19 @@ export default function OrganiseTab({ rows, buildings, loading, monthLabel, rang
   const selGroups = [...new Set(sel.map((k) => groupOf.get(k) ?? null))];
   const oneGroup = selGroups.length === 1 && selGroups[0] ? current.groups.find((g) => g.id === selGroups[0]) ?? null : null;
   const checked = current.groups.filter((g) => checkedGroups.has(g.id));
-  const neededOccurrences = rows.filter((r) => !r.problem).flatMap((r) => r.occurrences.filter((o) => o.status === 'needed'));
-  const notGroupableByKind = (Object.keys(NOT_GROUPABLE_HEADINGS) as NotGroupableKind[])
+  // The month's occurrences still to plan - the same shared rule the readiness line and the Plan board use.
+  const neededOccurrences = neededOccurrencesOf(monthPlanningSet(inScopeRows));
+  const byKind = (Object.keys(NOT_GROUPABLE_HEADINGS) as NotGroupableKind[])
     .map((kind) => ({ kind, items: shown.notGroupable.filter((n) => n.kind === kind) }))
     .filter((x) => x.items.length > 0);
+  // Real visits of the month that cannot go on the map until their building has a location - kept in the month's count.
+  const locationGroups = byKind.filter((g) => LOCATION_KINDS.has(g.kind));
+  const needLocationCount = locationGroups.reduce((n, g) => n + g.items.length, 0);
+  const notInPlanItems = byKind.find((g) => g.kind === 'not_in_plan')?.items ?? [];
   const showGroups = !!plan && !groupsMissing;
   const saveState = () => {
     if (!plan) return '';
-    if (plan.status !== 'draft') return `Plan is ${plan.status} - reopen it on the Plan tab to change groups`;
+    if (plan.status !== 'draft') return `Plan is ${plan.status} - reopen it in step 2 to change groups`;
     return dirty ? 'Unsaved changes' : `Saved · plan revision ${plan.revision}`;
   };
 
@@ -304,7 +327,8 @@ export default function OrganiseTab({ rows, buildings, loading, monthLabel, rang
         </label>
         <button onClick={() => setFilters(NO_FILTERS)} className="cursor-pointer px-2 py-1 text-[11.5px] text-teal-700 hover:underline">Clear filters</button>
         <span className="ml-auto text-neutral-600 tabular-nums" data-testid="organise-counts">
-          {shown.visits.length} on the map · {shown.notGroupable.length} cannot be grouped
+          {shown.visits.length} on the map{needLocationCount > 0 && ` · ${needLocationCount} need${needLocationCount === 1 ? 's' : ''} a location`}
+          {notInPlanItems.length > 0 && ` · ${notInPlanItems.length} not in the plan yet`}
         </span>
       </div>
       {areasMissing && <div role="alert" className="border border-due bg-due/10 px-3 py-1.5 text-[12px] text-due-fg">Areas need the planning-areas database update (20261206100000) applied; visits are shown without areas until then.</div>}
@@ -341,7 +365,7 @@ export default function OrganiseTab({ rows, buildings, loading, monthLabel, rang
             setDismissedProposal(null);
             setError(null);
             setNotice('The assistant\u2019s proposal is shown on the list and map - not applied. Check it, then Save groups (or Discard changes).');
-            onGroupDraftChange({ planId: plan.id, baseRevision: ownDraft?.baseRevision ?? plan.revision, draft, fromMessageId: messageId });
+            onGroupDraftChange({ planId: plan.id, baseRevision: ownDraft?.baseRevision ?? plan.revision, draft: withPreservedStops(draft, current, notRegrouped), fromMessageId: messageId });
           }}
         />
       )}
@@ -360,8 +384,8 @@ export default function OrganiseTab({ rows, buildings, loading, monthLabel, rang
             <input type="number" min={1} max={40} step={1} value={suggest.maxPerGroup} onChange={(e) => setSuggest((s) => ({ ...s, maxPerGroup: Math.max(1, Math.round(Number(e.target.value) || 1)) }))} className={`${field} w-16`} aria-label="Maximum visits per group" disabled={!editable} />
           </label>
           <button
-            disabled={!editable || points.size === 0}
-            onClick={() => edit(() => suggestGroups([...points.values()], suggest, newId), 'Suggested groups shown - not saved yet. Edit them, then Save groups.')}
+            disabled={!editable || scopedPoints.size === 0}
+            onClick={() => edit((d) => withPreservedStops(suggestGroups([...scopedPoints.values()], suggest, newId), d, notRegrouped), 'Suggested groups shown - not saved yet. Edit them, then Save groups.')}
             className={`${btn} border-teal text-teal-700 hover:bg-teal-100`}
           >
             Suggest groups
@@ -490,11 +514,12 @@ export default function OrganiseTab({ rows, buildings, loading, monthLabel, rang
               </section>
             ))
           )}
-          {shown.visits.length === 0 && <div className="border border-neutral-300 bg-white p-3 text-[12px] text-neutral-600">No visits this month can go on the map yet - set building locations in Building Details &gt; Edit building (Setup &gt; Building locations lists the buildings without one).</div>}
-          {notGroupableByKind.length > 0 && (
-            <section className="border border-missed/40 bg-white" data-testid="organise-unmapped">
-              <div className="border-b border-divider px-2 py-1.5 text-[12px] font-semibold text-missed-fg">Cannot be grouped ({shown.notGroupable.length})</div>
-              {notGroupableByKind.map((g) => (
+          {shown.visits.length === 0 && <div className="border border-neutral-300 bg-white p-3 text-[12px] text-neutral-600">No visits this month can go on the map yet - set building locations in Building Details &gt; Edit building (Planning settings &gt; Building locations lists the buildings without one).</div>}
+          {needLocationCount > 0 && (
+            <section className="border border-due/50 bg-white" data-testid="organise-needs-location">
+              <div className="border-b border-divider px-2 py-1.5 text-[12px] font-semibold text-due-fg">Needs a location ({needLocationCount})</div>
+              <div className="px-2 pt-1 text-[11px] text-neutral-600">Due this month and counted in the month&apos;s visits, but not on the map until the building has a location.</div>
+              {locationGroups.map((g) => (
                 <div key={g.kind} data-testid="organise-unmapped-group" data-problem={g.kind}>
                   <div className={`px-2 pt-1.5 text-[10.5px] font-semibold tracking-[0.08em] uppercase ${g.kind === 'invalid_coordinates' ? 'text-missed-fg' : 'text-neutral-600'}`}>
                     {NOT_GROUPABLE_HEADINGS[g.kind]} ({g.items.length})
@@ -503,13 +528,28 @@ export default function OrganiseTab({ rows, buildings, loading, monthLabel, rang
                     {g.items.map((u) => (
                       <li key={u.key} className="px-2 py-1 text-[12px]" data-testid="organise-unmapped-job" data-job-id={u.row.job.id}>
                         <span className="font-semibold text-ink">{u.row.job.buildingName}</span> · {u.row.job.jobSummary}<span className="text-neutral-500"> · {u.row.job.clientName}</span>
-                        <span className="block text-[10.5px] text-missed-fg">{u.reason}</span>
-                        <button type="button" onClick={() => onOpenJob(u.row.job.id)} className="cursor-pointer text-[10.5px] text-teal-700 hover:underline">Routing details</button>
+                        <span className="block text-[10.5px] text-due-fg">{u.reason}</span>
+                        <Link to={editBuildingHref(u.row.job.buildingId)} className="text-[10.5px] font-semibold text-teal-700 hover:underline" data-testid="organise-edit-building">
+                          Edit building ›
+                        </Link>
                       </li>
                     ))}
                   </ul>
                 </div>
               ))}
+            </section>
+          )}
+          {notInPlanItems.length > 0 && (
+            <section className="border border-neutral-300 bg-white" data-testid="organise-not-in-plan">
+              <div className="border-b border-divider px-2 py-1.5 text-[12px] font-semibold text-ink">Not in the plan yet ({notInPlanItems.length})</div>
+              <ul>
+                {notInPlanItems.map((u) => (
+                  <li key={u.key} className="px-2 py-1 text-[12px]" data-testid="organise-unmapped-job" data-job-id={u.row.job.id}>
+                    <span className="font-semibold text-ink">{u.row.job.buildingName}</span> · {u.row.job.jobSummary}<span className="text-neutral-500"> · {u.row.job.clientName}</span>
+                    <span className="block text-[10.5px] text-neutral-600">{u.reason}</span>
+                  </li>
+                ))}
+              </ul>
             </section>
           )}
         </div>

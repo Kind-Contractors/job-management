@@ -17,6 +17,7 @@ import {
 } from './routingQueries';
 import { restorePlanRevision, setStopLocked } from '../../repository/routeOptimisationRepository';
 import OptimisePanel from './OptimisePanel';
+import { monthPlanningSet, neededOccurrencesOf } from '../../lib/monthPlanningSet';
 
 interface PlanTabProps {
   range: { from: string; to: string };
@@ -26,6 +27,12 @@ interface PlanTabProps {
   buildings: Map<string, BuildingRow>;
   technicians: Technician[];
   onEditJob: (jobId: string) => void;
+  /**
+   * Monthly Plan's working set (Division and search): only these jobs' visits are shown and moved here. Other stops stay in the plan
+   * exactly where they are (moving a visible stop never jumps a hidden one out of its place); checks, approval and publishing still
+   * cover the whole plan. Null = everything.
+   */
+  scopeJobIds?: ReadonlySet<string> | null;
 }
 
 const DRAG_TYPE = 'application/x-route-stop';
@@ -47,7 +54,7 @@ function renumber(list: RouteStop[], crewDayId: string | null, changed: Map<stri
  * they move, approved, then published to the Schedule as ordinary booked visits in one step. Until publishing nothing
  * here exists for technicians.
  */
-export default function PlanTab({ range, monthLabel, rows, jobs, buildings, technicians, onEditJob }: PlanTabProps) {
+export default function PlanTab({ range, monthLabel, rows, jobs, buildings, technicians, onEditJob, scopeJobIds = null }: PlanTabProps) {
   const queryClient = useQueryClient();
   const { session } = useAuth();
   const actor = session?.user.email ?? 'manager';
@@ -101,8 +108,9 @@ export default function PlanTab({ range, monthLabel, rows, jobs, buildings, tech
     return m;
   }, [issues]);
 
-  // Occurrences that need a visit and could be planned (no schedule problem), not yet in the plan.
-  const neededOccurrences = useMemo(() => rows.filter((r) => !r.problem).flatMap((r) => r.occurrences.filter((o) => o.status === 'needed')), [rows]);
+  // The month's occurrences still to plan (the shared monthly set: no schedule problem, no visit yet); those not in the plan yet
+  // are what "Add N new due visits" offers.
+  const neededOccurrences = useMemo(() => neededOccurrencesOf(monthPlanningSet(rows)), [rows]);
   const inPlan = useMemo(() => new Set(stops.map((s) => `${s.jobId}|${s.occurrenceKey}`)), [stops]);
   const notYetInPlan = neededOccurrences.filter((o) => !inPlan.has(`${o.jobId}|${o.occurrenceKey}`));
 
@@ -125,6 +133,9 @@ export default function PlanTab({ range, monthLabel, rows, jobs, buildings, tech
   // ---- moving stops --------------------------------------------------------------------------------------------------
   const listFor = (crewDayId: string | null) =>
     stops.filter((s) => s.crewDayId === crewDayId && !s.publishedVisitId).sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0) || a.id.localeCompare(b.id));
+  const inScope = (s: Pick<RouteStop, 'jobId'>) => !scopeJobIds || scopeJobIds.has(s.jobId);
+  /** The stops of a list that are in view (the working set). Positions and numbers stay those of the full list. */
+  const visibleFor = (crewDayId: string | null) => listFor(crewDayId).filter(inScope);
 
   /** Moves a stop to a crew (or back to "not placed") at a position, re-numbering both lists, saved in one call. */
   const move = (stopId: string, toCrewDayId: string | null, beforeStopId: string | null) => {
@@ -141,12 +152,14 @@ export default function PlanTab({ range, monthLabel, rows, jobs, buildings, tech
     if (changed.size === 0) return;
     run.mutate(() => placeRouteStops(plan.id, [...changed.values()]));
   };
+  // Up/down step over the next VISIBLE stop and land right next to it: a stop out of view keeps its place relative to the others.
   const nudge = (stop: RouteStop, delta: -1 | 1) => {
     const list = listFor(stop.crewDayId);
-    const i = list.findIndex((s) => s.id === stop.id);
-    const j = i + delta;
-    if (j < 0 || j >= list.length) return;
-    move(stop.id, stop.crewDayId, delta === -1 ? list[j].id : list[j + 1]?.id ?? null);
+    const visible = list.filter(inScope);
+    const j = visible.findIndex((s) => s.id === stop.id) + delta;
+    if (j < 0 || j >= visible.length) return;
+    const neighbour = list.findIndex((s) => s.id === visible[j].id);
+    move(stop.id, stop.crewDayId, delta === -1 ? visible[j].id : list[neighbour + 1]?.id ?? null);
   };
 
   const onDragStart = (e: DragEvent, stopId: string) => {
@@ -183,6 +196,8 @@ export default function PlanTab({ range, monthLabel, rows, jobs, buildings, tech
     const mins = crew ? stopMinutes(profiles.data?.get(stop.jobId), crew) : profiles.data?.get(stop.jobId)?.duration1pMin ?? null;
     const list = crew ? listFor(crew.id) : [];
     const index = list.findIndex((s) => s.id === stop.id);
+    const visible = list.filter(inScope);
+    const visibleIndex = visible.findIndex((s) => s.id === stop.id);
     const published = !!stop.publishedVisitId;
     return (
       <div
@@ -224,8 +239,8 @@ export default function PlanTab({ range, monthLabel, rows, jobs, buildings, tech
             <div className="flex flex-none flex-col items-end gap-0.5">
               {crew && (
                 <>
-                  <button aria-label={`Move ${job?.buildingName} earlier`} disabled={index <= 0 || run.isPending} onClick={() => nudge(stop, -1)} className="cursor-pointer px-1 text-[10px] text-neutral-600 hover:bg-neutral-100 disabled:opacity-30">▲</button>
-                  <button aria-label={`Move ${job?.buildingName} later`} disabled={index >= list.length - 1 || run.isPending} onClick={() => nudge(stop, 1)} className="cursor-pointer px-1 text-[10px] text-neutral-600 hover:bg-neutral-100 disabled:opacity-30">▼</button>
+                  <button aria-label={`Move ${job?.buildingName} earlier`} disabled={visibleIndex <= 0 || run.isPending} onClick={() => nudge(stop, -1)} className="cursor-pointer px-1 text-[10px] text-neutral-600 hover:bg-neutral-100 disabled:opacity-30">▲</button>
+                  <button aria-label={`Move ${job?.buildingName} later`} disabled={visibleIndex >= visible.length - 1 || run.isPending} onClick={() => nudge(stop, 1)} className="cursor-pointer px-1 text-[10px] text-neutral-600 hover:bg-neutral-100 disabled:opacity-30">▼</button>
                   <button aria-label={`Take ${job?.buildingName} off the crew`} disabled={run.isPending} onClick={() => move(stop.id, null, null)} className="cursor-pointer px-1 text-[10px] text-neutral-600 hover:bg-neutral-100">×</button>
                   <button
                     aria-label={`${stop.locked ? 'Unlock' : 'Lock'} ${job?.buildingName}`}
@@ -286,9 +301,12 @@ export default function PlanTab({ range, monthLabel, rows, jobs, buildings, tech
     );
   }
 
-  const unplaced = listFor(null);
-  const placedCount = stops.filter((s) => s.crewDayId).length;
-  const publishedCount = stops.filter((s) => s.publishedVisitId).length;
+  const unplaced = visibleFor(null);
+  const placedCount = stops.filter((s) => s.crewDayId && inScope(s)).length;
+  const publishedCount = stops.filter((s) => s.publishedVisitId && inScope(s)).length;
+  // Stops of jobs outside the working set: still in the plan, untouched, just not shown.
+  const outOfView = stops.filter((s) => !s.publishedVisitId && !inScope(s)).length;
+  const outOfViewBlocking = blocking.filter((i) => i.stopId && !inScope(stops.find((x) => x.id === i.stopId) ?? { jobId: '' })).length;
   const statusLabel =
     plan.status === 'draft' ? `Draft · revision ${plan.revision}`
       : plan.status === 'approved' ? `Approved by ${plan.approvedBy ?? 'a manager'}`
@@ -312,6 +330,11 @@ export default function PlanTab({ range, monthLabel, rows, jobs, buildings, tech
           <span className={blocking.length ? 'font-semibold text-missed-fg' : ''}>{blocking.length} must fix</span>
           {' · '}
           <span className={warnings.length ? 'text-due-fg' : ''}>{warnings.length} to check</span>
+          {outOfView > 0 && (
+            <span className="text-neutral-500" data-testid="plan-out-of-view">
+              {' · '}{outOfView} more outside the current Division/search - kept in the plan, not changed
+            </span>
+          )}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {editable && notYetInPlan.length > 0 && (
@@ -327,8 +350,13 @@ export default function PlanTab({ range, monthLabel, rows, jobs, buildings, tech
             </button>
           )}
           {editable && (
-            <button disabled={run.isPending || placedCount + unplaced.length === 0} onClick={() => setDialog('optimise')} className={`${btn} border-neutral-300 text-ink hover:bg-neutral-100`}>
-              Optimise…
+            <button
+              disabled={run.isPending || placedCount + unplaced.length === 0}
+              onClick={() => setDialog('optimise')}
+              title={outOfView > 0 ? 'Optimising covers the whole plan for the chosen week, including visits hidden by the Division/search filter.' : undefined}
+              className={`${btn} border-neutral-300 text-ink hover:bg-neutral-100`}
+            >
+              Optimise…{outOfView > 0 ? ' (whole plan)' : ''}
             </button>
           )}
           {(revisions.data?.length ?? 0) > 0 && (
@@ -370,7 +398,12 @@ export default function PlanTab({ range, monthLabel, rows, jobs, buildings, tech
         <details className="border border-neutral-300 bg-white px-3 py-2 text-[12px]" open={blocking.length > 0} data-testid="plan-issues">
           <summary className="cursor-pointer font-semibold text-ink">Checks: {blocking.length} must fix, {warnings.length} to check</summary>
           <ul className="mt-1.5 flex flex-col gap-0.5">
-            {[...blocking, ...warnings].map((i, n) => {
+            {outOfViewBlocking > 0 && (
+              <li className="text-missed-fg" data-testid="plan-issues-out-of-view">
+                <span className="font-semibold">Must fix</span>: {outOfViewBlocking} on visits outside the current Division/search - clear the filter to see {outOfViewBlocking === 1 ? 'it' : 'them'}. Approval covers the whole plan.
+              </li>
+            )}
+            {[...blocking, ...warnings].filter((i) => !i.stopId || inScope(stops.find((x) => x.id === i.stopId) ?? { jobId: '' })).map((i, n) => {
               const job = i.stopId ? jobById.get(stops.find((s) => s.id === i.stopId)?.jobId ?? '') : undefined;
               return (
                 <li key={n} className={i.severity === 'blocking' ? 'text-missed-fg' : 'text-due-fg'}>
@@ -401,10 +434,10 @@ export default function PlanTab({ range, monthLabel, rows, jobs, buildings, tech
         <div className="min-w-0 flex-1 overflow-x-auto border border-neutral-300 bg-white">
           <label className="flex items-center gap-1.5 border-b border-neutral-200 px-2 py-1 text-[11.5px] text-neutral-600">
             <input type="checkbox" checked={showAllDays} onChange={(e) => setShowAllDays(e.target.checked)} /> Show days without a crew
-            {!showAllDays && days.length === 0 && <span className="ml-2 text-due-fg">No crews set for {monthLabel} yet - add them in the Crews tab.</span>}
+            {!showAllDays && days.length === 0 && <span className="ml-2 text-due-fg">No crews set for {monthLabel} yet - add them under Crews above.</span>}
           </label>
           {vans.length === 0 ? (
-            <div className="p-6 text-center text-[13px] text-neutral-600">Add vans in Setup and crews in the Crews tab first.</div>
+            <div className="p-6 text-center text-[13px] text-neutral-600">Add vans in Planning settings and crews under Crews above first.</div>
           ) : (
             <table className="w-full border-collapse text-[12px]" data-testid="plan-grid">
               <thead>
@@ -425,7 +458,7 @@ export default function PlanTab({ range, monthLabel, rows, jobs, buildings, tech
                         return <td key={v.id} className="border-b border-l border-neutral-200 bg-neutral-50 px-2 py-1.5 text-[11px] text-neutral-400">No crew</td>;
                       }
                       const sum = summaries.get(crew.id);
-                      const list = stops.filter((s) => s.crewDayId === crew.id).sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0));
+                      const list = stops.filter((s) => s.crewDayId === crew.id && inScope(s)).sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0));
                       const over = sum && sum.minutes > sum.capacityMinutes;
                       return (
                         <td
@@ -468,7 +501,7 @@ export default function PlanTab({ range, monthLabel, rows, jobs, buildings, tech
 
       {/* Dialogs */}
       {dialog === 'optimise' && (
-        <OptimisePanel plan={plan} range={range} crews={crews} vans={vansQuery.data ?? []} stops={stops} jobs={jobById} technicians={technicians} planContext={planContext} onClose={() => { setDialog(null); refresh(); }} />
+        <OptimisePanel plan={plan} range={range} crews={crews} vans={vansQuery.data ?? []} stops={stops} jobs={jobById} technicians={technicians} planContext={planContext} hiddenByFilter={outOfView} onClose={() => { setDialog(null); refresh(); }} />
       )}
       {dialog === 'versions' && (
         <div role="dialog" aria-modal="true" aria-label="Saved versions" className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">

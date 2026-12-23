@@ -319,3 +319,22 @@ export function commonWindow(points: GroupablePoint[]): { from: string; to: stri
 export function dropEmptyGroups(d: GroupingDraft): { draft: GroupingDraft; removed: string[] } {
   return { draft: { groups: d.groups.filter((g) => g.stopIds.length > 0) }, removed: d.groups.filter((g) => g.stopIds.length === 0).map((g) => g.name) };
 }
+
+/**
+ * A new grouping that only re-groups SOME stops (a suggestion or an assistant proposal built from the visits in view) keeps every
+ * other stop in the group it is in now: stops filtered out of view (another division, a search) or not on the map (no location)
+ * are never dropped from their groups just because the suggestion could not see them - saving would otherwise clear them.
+ * `keep(stopId)` says which stops the new grouping did not cover. A kept stop stays in its group (same id, name, colour); if that
+ * group id is also in the new grouping the stop is added to it, otherwise the group is kept with only its kept stops.
+ */
+export function withPreservedStops(next: GroupingDraft, previous: GroupingDraft, keep: (stopId: string) => boolean): GroupingDraft {
+  const groups = next.groups.map((g) => ({ ...g, stopIds: g.stopIds.filter((s) => !keep(s)) }));
+  for (const old of previous.groups) {
+    const kept = old.stopIds.filter(keep);
+    if (kept.length === 0) continue;
+    const same = groups.find((g) => g.id === old.id);
+    if (same) same.stopIds = [...same.stopIds, ...kept.filter((s) => !same.stopIds.includes(s))];
+    else groups.push({ ...old, stopIds: kept });
+  }
+  return { groups };
+}

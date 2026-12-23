@@ -52,7 +52,7 @@ test('NOT SENT: the eight real excluded visits fall into four groups, each with 
   const groups = groupExcluded(EIGHT, 'google');
   assert.deepEqual(groups.map((g) => [g.key, g.stopIds.length]), [['needs_two', 4], ['no_location', 1], ['details_not_approved', 1], ['not_test_record', 2]]);
   assert.deepEqual(groups[0].stopIds, ['moulsham', 'victoria', 'quay', 'shad']);
-  assert.match(groups[0].action, /Crews tab, add a second person/);
+  assert.match(groups[0].action, /Crews \(step 2\), add a second person/);
   assert.match(groups[1].action, /Building locations/);
   assert.match(groups[2].action, /Save and approve/);
   assert.match(groups[3].action, /Real jobs are not sent to Google yet/);
@@ -189,7 +189,7 @@ test('KEEP ON CREW-DAY: the new exclusion reasons get their own plain titles and
   const g = (r: string) => classifyExcluded(r, 'google');
   const unplaced = g('It is not placed on a crew-day yet - place it on the Plan tab first, or untick "Keep each visit on its crew and day".');
   assert.equal(unplaced.key, 'not_placed_yet');
-  assert.match(unplaced.action, /Place it on a crew-day on the Plan tab/);
+  assert.match(unplaced.action, /Place it on a crew-day on the plan board \(step 2\)/);
   assert.equal(g('It is placed on a day outside its allowed dates.').key, 'placed_outside_dates');
   assert.equal(g('It is placed on a crew that cannot be used (an inactive van or someone inactive).').key, 'placed_crew_unusable');
   const c = g('The crew it is placed on cannot do it (it needs two people).');

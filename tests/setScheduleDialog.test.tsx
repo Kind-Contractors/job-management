@@ -169,7 +169,7 @@ test('ROW: "Set a schedule" opens the MODAL, while everything else still opens t
   const row = src('components/monthlyPlan/MonthlyPlanRow.tsx');
   assert.match(row, /'Set a schedule', \(\) => onSetSchedule\(job\.id\)\)/);
   // A can't-tell job already HAS a schedule and is only missing its anchor, so it keeps going to the drawer.
-  assert.match(row, /'Set it on the job', \(\) => onOpenJob\(job\.id\)\)/);
+  assert.match(row, /'Set it on the job',\s*\(\) => onOpenJob\(job\.id\),?\s*\)/);
   const page = src('pages/MonthlyPlanPage.tsx');
   assert.match(page, /onSetSchedule=\{setSchedulingJobId\}/);
   assert.match(page, /\{schedulingJob && <SetScheduleDialog job=\{schedulingJob\} onClose=\{\(\) => setSchedulingJobId\(null\)\} \/>\}/);

@@ -88,23 +88,23 @@ export interface ExcludedGroup {
 
 interface Rule { key: string; test: RegExp; title: string; action: string }
 const RULES: Rule[] = [
-  { key: 'not_placed_yet', test: /not placed on a crew-day yet/i, title: 'Not placed on a day yet', action: 'Place it on a crew-day on the Plan tab, or untick "Keep each visit on its crew and day" so Google may place it.' },
-  { key: 'placed_outside_dates', test: /placed on a day outside its allowed dates/i, title: 'Placed on a day outside its allowed dates', action: 'Move it to a day inside its dates on the Plan tab, or fix its dates.' },
+  { key: 'not_placed_yet', test: /not placed on a crew-day yet/i, title: 'Not placed on a day yet', action: 'Place it on a crew-day on the plan board (step 2), or untick "Keep each visit on its crew and day" so Google may place it.' },
+  { key: 'placed_outside_dates', test: /placed on a day outside its allowed dates/i, title: 'Placed on a day outside its allowed dates', action: 'Move it to a day inside its dates on the plan board (step 2), or fix its dates.' },
   { key: 'placed_crew_unusable', test: /placed on a crew that cannot be used/i, title: 'Placed on a crew that cannot be used', action: 'Fix that crew-day (an inactive van or person) or move the visit to another crew.' },
-  { key: 'placed_crew_cannot', test: /crew it is placed on cannot do it/i, title: 'The crew it is placed on cannot do it', action: 'Move it to a crew that can (Plan tab), fix the requirement in Routing details, or untick "Keep each visit on its crew and day".' },
-  { key: 'details_not_approved', test: /routing details are not approved/i, title: 'Routing details not approved', action: 'Open the visit\'s Routing details (Occurrences tab) and press Save and approve.' },
-  { key: 'no_location', test: /no coordinates/i, title: 'No location', action: 'Building Details > Edit building: look up the postcode (or enter the coordinates), then save. Setup > Building locations lists every building without one.' },
-  { key: 'needs_two', test: /needs two people/i, title: 'Needs two people, but no crew on its dates has two', action: 'On the Crews tab, add a second person to a crew on one of its allowed dates.' },
-  { key: 'needs_equipment', test: /does not carry/i, title: 'Needs equipment no van on its dates carries', action: 'Put a van that carries it out on one of its allowed dates (Crews tab), or add the equipment to a van in Setup.' },
+  { key: 'placed_crew_cannot', test: /crew it is placed on cannot do it/i, title: 'The crew it is placed on cannot do it', action: 'Move it to a crew that can (plan board, step 2), fix the requirement in Routing details, or untick "Keep each visit on its crew and day".' },
+  { key: 'details_not_approved', test: /routing details are not approved/i, title: 'Routing details not approved', action: 'Open the visit\'s Routing details (Check readiness) and press Save and approve.' },
+  { key: 'no_location', test: /no coordinates/i, title: 'No location', action: 'Building Details > Edit building: look up the postcode (or enter the coordinates), then save. Planning settings > Building locations lists every building without one.' },
+  { key: 'needs_two', test: /needs two people/i, title: 'Needs two people, but no crew on its dates has two', action: 'Under Crews (step 2), add a second person to a crew on one of its allowed dates.' },
+  { key: 'needs_equipment', test: /does not carry/i, title: 'Needs equipment no van on its dates carries', action: 'Put a van that carries it out on one of its allowed dates (Crews, step 2), or add the equipment to a van in Setup.' },
   { key: 'needs_ticket', test: /nobody on the crew holds/i, title: 'Needs a ticket nobody on its dates holds', action: 'Crew someone who holds it (valid on that date) on one of its allowed dates, or update the ticket in Setup.' },
   { key: 'named_technician', test: /named technician/i, title: 'Must be done by a named technician who is not out', action: 'Crew that technician on one of its allowed dates, or change the requirement in Routing details.' },
   { key: 'van_too_tall', test: /too tall/i, title: 'Van too tall for the site', action: 'Use a lower van on one of its dates, or correct the site\'s height limit.' },
-  { key: 'no_crew_on_dates', test: /no crew is out on any of its allowed dates/i, title: 'No crew out on its allowed dates', action: 'Add crews on its dates (Crews tab), or move its allowed dates.' },
+  { key: 'no_crew_on_dates', test: /no crew is out on any of its allowed dates/i, title: 'No crew out on its allowed dates', action: 'Add crews on its dates (Crews, step 2), or move its allowed dates.' },
   { key: 'no_duration', test: /no time on site/i, title: 'No time on site for the crew', action: 'Fill in the minutes for that crew size in Routing details, then approve.' },
   { key: 'time_vs_site_hours', test: /fixed time and the site opening hours do not overlap/i, title: 'Fixed arrival time outside the site\'s opening hours', action: 'Change the arrival window in Routing details, or the building\'s opening hours.' },
-  { key: 'locked_unusable', test: /locked to a crew/i, title: 'Locked to a crew that cannot be used', action: 'Unlock it on the Plan tab, or fix the crew (an inactive van or person).' },
+  { key: 'locked_unusable', test: /locked to a crew/i, title: 'Locked to a crew that cannot be used', action: 'Unlock it on the plan board (step 2), or fix the crew (an inactive van or person).' },
   { key: 'inactive', test: /job is no longer active/i, title: 'Job no longer active', action: 'Reactivate the job, or take the visit out of the plan.' },
-  { key: 'other_account', test: /weekly planning is not available/i, title: 'Needs placing on a day first', action: 'Put it on a day on the Plan tab, then optimise.' },
+  { key: 'other_account', test: /weekly planning is not available/i, title: 'Needs placing on a day first', action: 'Put it on a day on the plan board (step 2), then optimise.' },
   { key: 'too_many_restrictions', test: /too many different crew restrictions/i, title: 'Too many different crew restrictions in one run', action: 'Optimise fewer days at a time, or place it by hand.' },
 ];
 
@@ -117,7 +117,7 @@ export function classifyExcluded(reason: string, provider: OptimiserProvider): {
     };
   }
   const rule = RULES.find((r) => r.test.test(reason));
-  return rule ? { key: rule.key, title: rule.title, action: rule.action } : { key: `other:${reason}`, title: reason, action: 'Place it by hand on the Plan tab.' };
+  return rule ? { key: rule.key, title: rule.title, action: rule.action } : { key: `other:${reason}`, title: reason, action: 'Place it by hand on the plan board (step 2).' };
 }
 
 export function groupExcluded(excluded: { stop_id: string; reason: string }[], provider: OptimiserProvider): ExcludedGroup[] {
@@ -235,7 +235,7 @@ export interface ProposalReview {
 }
 
 /**
- * What the plan checks (the same ones shown on the Plan tab) would flag if this proposal were applied, for the crew-days and visits
+ * What the plan checks (the same ones shown on the plan board (step 2)) would flag if this proposal were applied, for the crew-days and visits
  * it changes - plus the plan-wide "not placed" count. Low revenue, late first visit (after the first-arrival target), late return,
  * a day over the utilisation limit (with the buffer) and the rest. Warnings are judgement calls; blocking ones would stop approval.
  */

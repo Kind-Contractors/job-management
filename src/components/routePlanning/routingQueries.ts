@@ -42,7 +42,8 @@ export const usePlanningAreas = () => useQuery({ queryKey: routingKeys.areas, qu
 export const useRoutingZones = () => useQuery({ queryKey: routingKeys.zones, queryFn: listRoutingZones, meta: NO_PERSIST, retry: RETRY_UNLESS_NOT_SET_UP });
 export const useJobRoutingProfiles = () => useQuery({ queryKey: routingKeys.profiles, queryFn: listJobRoutingProfiles, meta: NO_PERSIST, retry: RETRY_UNLESS_NOT_SET_UP });
 export const useBuildingRouting = () => useQuery({ queryKey: routingKeys.buildingRouting, queryFn: listBuildingRouting, meta: NO_PERSIST, retry: RETRY_UNLESS_NOT_SET_UP });
-export const useCrewDays = (from: string, to: string) => useQuery({ queryKey: routingKeys.crewDays(from, to), queryFn: () => listCrewDays(from, to), meta: NO_PERSIST });
+export const useCrewDays = (from: string, to: string) =>
+  useQuery({ queryKey: routingKeys.crewDays(from, to), queryFn: () => listCrewDays(from, to), meta: NO_PERSIST, retry: RETRY_UNLESS_NOT_SET_UP });
 
 /** True when an error means the routing tables are not in this database yet (migration not applied). */
 export function isRoutingNotSetUp(error: unknown): boolean {
@@ -50,10 +51,10 @@ export function isRoutingNotSetUp(error: unknown): boolean {
   return /does not exist|schema cache|could not find the table|routing_|PGRST205|42P01|42703/i.test(m);
 }
 
-export const useRoutePlan = (from: string, to: string) =>
-  useQuery({ queryKey: routingKeys.plan(from, to), queryFn: () => getPlanForPeriod(from, to), meta: NO_PERSIST });
+export const useRoutePlan = (from: string, to: string, enabled = true) =>
+  useQuery({ queryKey: routingKeys.plan(from, to), queryFn: () => getPlanForPeriod(from, to), enabled, meta: NO_PERSIST, retry: RETRY_UNLESS_NOT_SET_UP });
 export const useRouteStops = (planId: string | null) =>
-  useQuery({ queryKey: routingKeys.stops(planId), queryFn: () => listRouteStops(planId!), enabled: !!planId, meta: NO_PERSIST });
+  useQuery({ queryKey: routingKeys.stops(planId), queryFn: () => listRouteStops(planId!), enabled: !!planId, meta: NO_PERSIST, retry: RETRY_UNLESS_NOT_SET_UP });
 
 export const useCrewDayRoutes = (planId: string | null) =>
   useQuery({ queryKey: ['routing', 'routes', planId], queryFn: () => listCrewDayRoutes(planId!), enabled: !!planId, meta: NO_PERSIST });

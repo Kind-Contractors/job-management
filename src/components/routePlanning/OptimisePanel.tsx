@@ -21,6 +21,11 @@ interface OptimisePanelProps {
   /** The plan as the plan checks see it now (used to show what they would say if a proposal were applied). */
   planContext: PlanContext;
   onClose: () => void;
+  /**
+   * Visits of the plan hidden by Monthly Plan's Division/search filter. Optimising is NOT limited by that filter - it covers the
+   * whole plan for the chosen week - so the dialog says so plainly when any are hidden. Display only.
+   */
+  hiddenByFilter?: number;
 }
 
 const btn = 'cursor-pointer border px-3 py-1.5 text-xs font-semibold disabled:cursor-default disabled:opacity-50';
@@ -48,7 +53,7 @@ function crewWeeks(range: { from: string; to: string }, crews: CrewDay[]): { fro
  * as it was first (restorable under Versions) and only replaces the route estimates of the days it covers; discarding it changes
  * nothing. Locked visits stay on their van and day. Nothing is published or sent to drivers.
  */
-export default function OptimisePanel({ plan, range, crews, vans, stops, jobs, technicians, planContext, onClose }: OptimisePanelProps) {
+export default function OptimisePanel({ plan, range, crews, vans, stops, jobs, technicians, planContext, onClose, hiddenByFilter = 0 }: OptimisePanelProps) {
   const queryClient = useQueryClient();
   const weeks = useMemo(() => crewWeeks(range, crews), [range, crews]);
   const [week, setWeek] = useState(0);
@@ -130,6 +135,13 @@ export default function OptimisePanel({ plan, range, crews, vans, stops, jobs, t
               {' '}The result is a proposal: your plan only changes if you use it, and the version before is kept. {lockedCount > 0 && `${lockedCount} locked visit${lockedCount === 1 ? ' stays' : 's stay'} on its van and day.`}
             </p>
           )}
+          {hiddenByFilter > 0 && (
+            <div role="note" className="mt-2 border border-due bg-due/10 px-2 py-1.5 text-[12px] text-due-fg" data-testid="optimise-whole-plan">
+              <span className="font-semibold">The Division/search filter does not limit optimising.</span> It covers the whole plan for the week you
+              choose - including {hiddenByFilter} visit{hiddenByFilter === 1 ? '' : 's'} hidden by the filter, which may be moved or re-timed too.
+              Clear the filter to see every visit before you use a route.
+            </div>
+          )}
           {providerState === 'unknown' && (
             <div role="alert" className="mt-2 border border-missed bg-missed/10 px-2 py-1.5 text-[12px] text-missed-fg" data-testid="optimise-provider-unknown">
               <div className="font-semibold">Unable to determine active optimiser</div>
@@ -177,7 +189,7 @@ export default function OptimisePanel({ plan, range, crews, vans, stops, jobs, t
                   <input type="checkbox" checked={keepDays} onChange={(e) => setByDayChoice(e.target.checked)} /> {KEEP_DAYS_LABEL.google}
                 </label>
               )}
-              {weeks.length === 0 && <span className="text-[12px] text-due-fg">Add crews for this month first (Crews tab).</span>}
+              {weeks.length === 0 && <span className="text-[12px] text-due-fg">Add crews for this month first (Crews, step 2).</span>}
             </div>
           )}
 

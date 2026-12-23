@@ -137,6 +137,16 @@ function isWeekCadence(s: Schedule): boolean {
 }
 
 /**
+ * The job is priced at a week-based frequency (weekly, fortnightly, six-weekly) but its schedule counts in months, or the other
+ * way round. Planning from it would produce the wrong number of visits, so neither the route planner nor Monthly Plan treats such
+ * a job as an ordinary due visit - it is flagged for the manager to fix the schedule or the frequency. The ONE rule both use.
+ */
+export function scheduleContradictsFrequency(frequencyType: string | null | undefined, schedule: Schedule | null | undefined): boolean {
+  if (!schedule || !frequencyType || schedule.scheduleType === 'ad_hoc') return false;
+  return WEEK_FREQUENCIES.has(frequencyType) !== isWeekCadence(schedule);
+}
+
+/**
  * The occurrences of one job in [from, to], before matching to visits (all 'needed'), or why there are none.
  * Windows never overlap the neighbouring occurrence: flexibility is capped below half the interval.
  */
@@ -149,7 +159,7 @@ export function generateOccurrences(job: OccurrenceJobInput, opts: OccurrenceOpt
   }
   if (s.scheduleType === 'ad_hoc') return { occurrences: [], problem: 'on_request' };
   // Generating from a cadence that contradicts the job's frequency would plan the wrong number of visits.
-  if (job.frequencyType && WEEK_FREQUENCIES.has(job.frequencyType) !== isWeekCadence(s)) {
+  if (scheduleContradictsFrequency(job.frequencyType, s)) {
     return { occurrences: [], problem: 'schedule_mismatch' };
   }
 

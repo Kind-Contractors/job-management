@@ -25,6 +25,7 @@ import type { JobVisitSummary, Technician } from '../../domain/types';
 import { createVisit } from '../../repository/techniciansRepository';
 import { activeSelection, splitPrimary } from '../../lib/visitTechnicianSelection';
 import { carriedOverLabel, visitsOnDate, type MonthlyPlanEntry } from '../../lib/monthlyPlan';
+import type { InPlanning } from '../../lib/planningMembership';
 import VisitTechnicianPicker from '../jobs/VisitTechnicianPicker';
 
 /** The one column track, shared with the page's header row so the two can never disagree. */
@@ -39,7 +40,18 @@ export interface MonthlyPlanRowProps {
   onSetSchedule: (jobId: string) => void;
   /** What route planning still needs for this job (building or job facts), with a link to Building Details. Optional. */
   routingHint?: { text: string; href: string } | null;
+  /**
+   * The job already has a visit waiting in this month's active route plan: it is booked by publishing that plan, so the row shows
+   * "In planning" and a way into the plan instead of Book (booking it here would clash with the plan when it is published).
+   */
+  inPlanning?: InPlanning | null;
+  /** True while it is not yet known whether the job is in the month's plan - Book waits rather than risk a clash. */
+  planningPending?: boolean;
+  /** Opens the planning workspace (step 2) for this month. */
+  onOpenPlanning?: () => void;
 }
+
+const IN_PLANNING_BADGE = { label: 'In planning', fg: 'text-teal-700', dot: 'bg-transparent', border: 'border-teal', bg: 'bg-white' };
 
 /** "Anna", "Anna +2", or null — JobVisitSummary already carries the names, so no lookup is needed. */
 function technicianSummary(v: JobVisitSummary): string | null {
@@ -61,7 +73,7 @@ const KIND_BADGE: Record<MonthlyPlanEntry['kind'], { label: string; fg: string; 
   no_schedule: { label: 'No schedule', fg: 'text-neutral-600', dot: 'bg-transparent', border: 'border-neutral-400', bg: 'bg-transparent' },
 };
 
-export default function MonthlyPlanRow({ entry, technicians, onOpenJob, onSetSchedule, routingHint }: MonthlyPlanRowProps) {
+export default function MonthlyPlanRow({ entry, technicians, onOpenJob, onSetSchedule, routingHint, inPlanning = null, planningPending = false, onOpenPlanning }: MonthlyPlanRowProps) {
   const queryClient = useQueryClient();
   const { job } = entry;
   // Empty when the schedule names no day for this month, rather than the 1st: substituting a date the schedule
@@ -73,9 +85,12 @@ export default function MonthlyPlanRow({ entry, technicians, onOpenJob, onSetSch
   const [confirmingClash, setConfirmingClash] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const badge = KIND_BADGE[entry.kind];
+  const bookable = entry.kind === 'due_no_date' || entry.kind === 'carried_over';
+  // A job waiting in the month's active plan is booked by publishing the plan - never here.
+  const planned = bookable && inPlanning != null;
+  const canBook = bookable && !planned;
+  const badge = planned ? IN_PLANNING_BADGE : KIND_BADGE[entry.kind];
   const overdue = carriedOverLabel(entry);
-  const canBook = entry.kind === 'due_no_date' || entry.kind === 'carried_over';
   const clash = visitsOnDate(job, date);
 
   const bookMutation = useMutation({
@@ -209,8 +224,44 @@ export default function MonthlyPlanRow({ entry, technicians, onOpenJob, onSetSch
 
       {/* This job HAS a schedule - it is only missing its anchor - so it keeps going to the drawer, where the
           whole job is in view. The modal is for the no-schedule case the plan flags. */}
-      {entry.kind === 'not_determinable' &&
-        explain('Repeats less often than monthly with no “counted from” date.', 'Set it on the job', () => onOpenJob(job.id))}
+      {entry.kind === 'not_determinable' && entry.scheduleMismatch && (
+        <div className="contents" data-testid="schedule-mismatch">
+          {explain(
+            `The schedule (${job.schedulePattern}) doesn’t match how often the job is priced (${job.frequencyRaw}), so it can’t tell when it is due. Fix one before booking.`,
+            'Fix the schedule',
+            () => onSetSchedule(job.id),
+          )}
+        </div>
+      )}
+      {entry.kind === 'not_determinable' && !entry.scheduleMismatch &&
+        explain(
+          job.schedule?.intervalUnit === 'week'
+            ? 'Repeats every few weeks with no start date to count from.'
+            : 'Repeats less often than monthly with no “counted from” date.',
+          'Set it on the job',
+          () => onOpenJob(job.id),
+        )}
+
+      {planned && inPlanning && (
+        <>
+          {/* DATE + TECHNICIAN: where it stands in the plan; the plan owns the date and the crew. */}
+          <div className="col-span-2 self-center text-[11.5px] text-neutral-600" data-testid="in-planning">
+            In the {inPlanning.planStatus === 'approved' ? 'approved' : 'draft'} route plan
+            {inPlanning.placedOn
+              ? ` - placed on ${new Date(`${inPlanning.placedOn}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })}`
+              : ' - not placed on a day yet'}
+            . Booked when the plan is published.
+          </div>
+          {/* ACTION */}
+          <div className="self-center text-right">
+            {onOpenPlanning && (
+              <button onClick={onOpenPlanning} className="cursor-pointer text-[11.5px] text-teal-700 hover:underline" data-testid="open-planning">
+                Open plan
+              </button>
+            )}
+          </div>
+        </>
+      )}
 
       {canBook && (
         <>
@@ -231,6 +282,11 @@ export default function MonthlyPlanRow({ entry, technicians, onOpenJob, onSetSch
                 No set date — choose one.
               </div>
             )}
+            {entry.weekly && (
+              <div className="mt-0.5 text-[10.5px] text-neutral-600 tabular-nums" data-testid="weekly-progress">
+                1 job · {entry.weekly.due} visits this month · {entry.weekly.booked} booked
+              </div>
+            )}
           </div>
           {/* TECHNICIAN — the column header already names this, so the picker drops its own caption. */}
           <div className="self-center">
@@ -246,7 +302,8 @@ export default function MonthlyPlanRow({ entry, technicians, onOpenJob, onSetSch
           <div className="self-center text-right">
             <button
               onClick={onBook}
-              disabled={!date || bookMutation.isPending}
+              disabled={!date || bookMutation.isPending || planningPending}
+              title={planningPending ? 'Checking whether this job is in the month’s route plan…' : undefined}
               className="cursor-pointer bg-teal px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:opacity-50"
             >
               {bookMutation.isPending ? 'Booking…' : confirmingClash ? 'Book anyway' : 'Book'}

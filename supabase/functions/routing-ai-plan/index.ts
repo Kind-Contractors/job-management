@@ -2,27 +2,44 @@
 // instruction and records the turn. It never changes the plan: the app computes the geographic proposal from the
 // instruction (JMS does all distance/date work) and the manager applies it with Save groups.
 //
-// POST { action: 'message', planId, conversationId?, expectedCount, requestId, message }   (manager only)
+// POST { action: 'message', planId, conversationId?, expectedCount, requestId, message, provider? }   (manager only)
+//
+// AI provider (_shared/planningProviders.ts): the manager's choice in the Organise panel, sent as `provider`
+// ("gemini" | "claude" | "auto"). A request without one (an older app) uses PLANNING_AI_PROVIDER (unset = "gemini"); any
+// other value is refused (400). The modes:
+//   "gemini" (default when unset) - Gemini only (GEMINI_API_KEY, its model chain);
+//   "claude"                      - Claude only (ANTHROPIC_API_KEY, CLAUDE_PLANNING_MODEL, default claude-opus-5-5;
+//                                   ANTHROPIC_WORKSPACE_ID only for a key that is not scoped to a workspace);
+//   "auto"                        - Gemini first; Claude only when Gemini failed TRANSIENTLY (busy, rate limited,
+//                                   unavailable). Needs both keys. Never falls back on a bad request, auth error,
+//                                   refusal or malformed answer.
+// Both providers get the same prompt and their answers go through the same validation, so the result is the same checked
+// PlanningIntent whichever answered. The response says which provider and model answered and whether it fell back.
 //
 // Safety, in order:
 //   1. Active manager only (assertManager: the caller's own JWT; every read and write below runs under their RLS).
-//   2. Kill switch: does nothing unless GEMINI_PLANNING_ENABLED is exactly "true". The key (GEMINI_API_KEY) is only ever
-//      sent in a request header to Google - never returned, logged or stored.
-//   3. Test records only until approved: unless GEMINI_ALLOW_REAL_DATA is exactly "true", only plans whose clients are all
-//      ZZ test clients are sent (client and area names are what Gemini sees).
+//   2. Kill switch: does nothing unless GEMINI_PLANNING_ENABLED is exactly "true" (the assistant's one switch, whichever
+//      provider is used). Keys are only ever sent in a request header to the provider - never returned, logged or stored.
+//   3. Test records only until approved, per provider: unless GEMINI_ALLOW_REAL_DATA / CLAUDE_ALLOW_REAL_DATA is exactly
+//      "true", only plans whose clients are all ZZ test clients are sent to that provider (client and area names are what
+//      it sees). In "auto", Claude is simply not used as the fallback for a real plan until it is approved.
 //   4. What is sent: the plan's area names, client names, period, the current instruction and the conversation (scrubbed of
 //      codes, phone numbers and e-mail addresses). Never addresses, postcodes, coordinates, prices or job text.
 //   5. The answer is validated against that vocabulary (_shared/planningIntent.ts): unknown names/dates -> a question, the
-//      instruction unchanged. Gemini busy -> 503 retryable and NOTHING is stored (the manager's text stays on screen).
+//      instruction unchanged. Provider busy -> 503 retryable and NOTHING is stored (the manager's text stays on screen).
 //   6. One transaction per turn (planning_record_turn): refused if the conversation moved on; the same requestId replays.
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { assertManager, UnauthorizedError } from '../_shared/auth.ts';
-import { callGeminiChain, GeminiError, type AttemptLog } from '../_shared/geminiClient.ts';
-import { DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODELS, geminiAnswerText, isPinnedModel, scrub } from '../_shared/routingAiExtraction.ts';
+import type { AttemptLog } from '../_shared/geminiClient.ts';
+import { DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODELS, isPinnedModel, scrub } from '../_shared/routingAiExtraction.ts';
 import {
-  buildPlanningRequest, DEFAULT_INTENT, MAX_MESSAGE_LENGTH, readIntent, validatePlanningAnswer, type PlanningVocabulary,
+  buildPlanningPrompt, DEFAULT_INTENT, MAX_MESSAGE_LENGTH, providerOfModel, readIntent, validatePlanningAnswer, type PlanningVocabulary,
 } from '../_shared/planningIntent.ts';
+import {
+  claudeProvider, geminiProvider, PROVIDER_LABEL, ProviderError, runPlanningProviders, type PlanningProvider, type PlanningRun,
+  type ProviderMode, type ProviderName,
+} from '../_shared/planningProviders.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MESSAGE_SELECT = 'id, conversation_id, seq, role, text, intent, intent_changes, clarification, unknown_names, model, proposal, proposal_plan_revision, applied_at, applied_by, applied_plan_revision, created_at';
@@ -40,19 +57,76 @@ class HttpError extends Error {
  */
 export const PLANNING_FALLBACK_MODELS = ['gemini-3.6-flash', 'gemini-3.1-flash-lite', ...FALLBACK_GEMINI_MODELS];
 
-function config(): { apiKey: string; models: string[] } {
+/** Claude's default planning model; CLAUDE_PLANNING_MODEL overrides it (a plain model id, e.g. claude-haiku-5-5). */
+export const DEFAULT_CLAUDE_PLANNING_MODEL = 'claude-opus-5-5';
+const CLAUDE_MODEL = /^claude-[a-z0-9][a-z0-9.-]*$/;
+
+const isMode = (v: unknown): v is ProviderMode => v === 'gemini' || v === 'claude' || v === 'auto';
+
+/**
+ * The mode for this request: the manager's choice (`provider`, already checked) or, without one, PLANNING_AI_PROVIDER
+ * (unset = 'gemini', the behaviour before Claude was added). The keys, real-data approvals and kill switch apply whichever
+ * provider is chosen.
+ */
+function providerMode(requested: ProviderMode | null): ProviderMode {
+  if (requested) return requested;
+  const v = (Deno.env.get('PLANNING_AI_PROVIDER') ?? '').trim().toLowerCase();
+  if (!v) return 'gemini';
+  if (v === 'gemini' || v === 'claude' || v === 'auto') return v;
+  throw new HttpError(500, 'NOT_CONFIGURED', 'PLANNING_AI_PROVIDER must be "gemini", "claude" or "auto".');
+}
+
+function gemini(budgetMs: number): PlanningProvider {
   const apiKey = Deno.env.get('GEMINI_API_KEY')?.trim();
   const primary = Deno.env.get('GEMINI_MODEL') || DEFAULT_GEMINI_MODEL;
   const fallbacks = (Deno.env.get('GEMINI_PLANNING_FALLBACK_MODELS') ?? '').split(',').map((m) => m.trim()).filter(Boolean);
   const models = [...new Set([primary, ...(fallbacks.length ? fallbacks : PLANNING_FALLBACK_MODELS)])].slice(0, 4);
   if (!apiKey) throw new HttpError(500, 'NOT_CONFIGURED', 'The planning assistant is not set up (no Gemini key).');
   if (!models.every(isPinnedModel)) throw new HttpError(500, 'NOT_CONFIGURED', 'A configured Gemini model is not a pinned stable model.');
-  return { apiKey, models };
+  return geminiProvider({ apiKey, models, budgetMs });
 }
 
-/** One log line per turn: outcome and the models tried. Never the key, the message or any name. */
-function logTrail(outcome: string, trail: AttemptLog[]) {
-  console.log(JSON.stringify({ fn: 'routing-ai-plan', outcome, attempts: trail.map((t) => ({ model: t.model, http: t.httpStatus, status: t.status, ms: t.ms, quota: t.quota })) }));
+function claude(): PlanningProvider {
+  const apiKey = Deno.env.get('ANTHROPIC_API_KEY')?.trim();
+  const model = (Deno.env.get('CLAUDE_PLANNING_MODEL') || DEFAULT_CLAUDE_PLANNING_MODEL).trim();
+  if (!apiKey) throw new HttpError(500, 'NOT_CONFIGURED', 'The planning assistant is not set up for Claude (no Anthropic key).');
+  if (!CLAUDE_MODEL.test(model)) throw new HttpError(500, 'NOT_CONFIGURED', 'The configured Claude model is not a valid model id.');
+  // Only for a key not scoped to a workspace (Anthropic then requires the workspace id with every request).
+  const workspaceId = Deno.env.get('ANTHROPIC_WORKSPACE_ID')?.trim() || undefined;
+  return claudeProvider({ apiKey, model, timeoutMs: 40_000, maxRetries: 1, workspaceId });
+}
+
+/** Test plans only (all clients ZZ) unless sending real client names to this provider has been approved. */
+const allowedFor = (p: ProviderName, vocab: PlanningVocabulary) =>
+  Deno.env.get(p === 'gemini' ? 'GEMINI_ALLOW_REAL_DATA' : 'CLAUDE_ALLOW_REAL_DATA') === 'true' || vocab.clients.every((c) => /^ZZ/i.test(c));
+
+/** One log line per turn: outcome, provider and the models tried. Never the key, the message or any name. */
+function logTrail(outcome: string, provider: string, trail: AttemptLog[], fellBack = false) {
+  console.log(JSON.stringify({ fn: 'routing-ai-plan', outcome, provider, fellBack, attempts: trail.map((t) => ({ model: t.model, http: t.httpStatus, status: t.status, ms: t.ms, quota: t.quota, ...(t.model.startsWith('claude-') && t.message ? { message: t.message } : {}) })) }));
+}
+
+/** Which provider answered a turn - returned with every turn so the app can show it. */
+interface ProviderInfo {
+  name: ProviderName | null;
+  model: string | null;
+  mode: ProviderMode | null;
+  fellBack: boolean;
+  fallbackReason: string | null;
+}
+
+/**
+ * The HTTP error for a provider failure. Gemini's failures keep exactly their previous codes and wording (GEMINI_BUSY ->
+ * 503 retryable with its own message; anything else -> 502 "... try again.").
+ */
+function providerFailure(e: ProviderError): HttpError {
+  if (e.provider === 'gemini' && e.kind !== 'transient') return new HttpError(502, e.code, `${e.message} Nothing was changed - your message is kept, try again.`);
+  if (e.kind === 'transient') {
+    const code = e.provider === 'both' ? 'PLANNING_AI_BUSY' : e.provider === 'gemini' ? 'GEMINI_BUSY' : 'CLAUDE_BUSY';
+    const tail = e.provider === 'gemini' ? '' : ' Nothing was changed and nothing you entered is lost - try again in a minute or two.';
+    return new HttpError(503, code, `${e.message}${tail}`, true);
+  }
+  const tail = e.kind === 'malformed' ? ' Nothing was changed - your message is kept, try again.' : ' Nothing was changed - your message is kept.';
+  return new HttpError(502, e.code, `${e.message}${tail}`);
 }
 
 function json(body: unknown, status = 200): Response {
@@ -61,11 +135,16 @@ function json(body: unknown, status = 200): Response {
 
 const one = <T>(x: T | T[] | null | undefined): T | null => (Array.isArray(x) ? x[0] ?? null : x ?? null);
 
-async function turnResult(db: SupabaseClient, conversationId: string, ids: string[], outcome: string) {
+async function turnResult(db: SupabaseClient, conversationId: string, ids: string[], outcome: string, run?: PlanningRun) {
   const { data, error } = await db.from('planning_messages').select(MESSAGE_SELECT).in('id', ids).order('seq');
   if (error) throw new Error(`Could not read the conversation: ${error.message}`);
   const conv = await db.from('planning_conversations').select('message_count').eq('id', conversationId).single();
-  return { ok: true, outcome, conversationId, messageCount: conv.data?.message_count ?? null, messages: data ?? [] };
+  // A replayed turn reports the provider from its stored model (whether it fell back is only known for a live turn).
+  const storedModel = ((data ?? []).find((m) => m.role === 'assistant')?.model as string | null | undefined) ?? null;
+  const provider: ProviderInfo = run
+    ? { name: run.provider, model: run.model, mode: run.mode, fellBack: run.fellBack, fallbackReason: run.fallbackReason }
+    : { name: providerOfModel(storedModel), model: storedModel, mode: null, fellBack: false, fallbackReason: null };
+  return { ok: true, outcome, conversationId, messageCount: conv.data?.message_count ?? null, messages: data ?? [], provider };
 }
 
 /** The plan's own vocabulary: active area names and the clients of its unpublished stops. */
@@ -98,9 +177,11 @@ async function message(db: SupabaseClient, body: Record<string, unknown>) {
     throw new HttpError(400, 'BAD_REQUEST', 'planId, requestId and expectedCount are required.');
   }
   if (!text) throw new HttpError(400, 'BAD_REQUEST', 'Type a message first.');
+  if (body.provider != null && !isMode(body.provider)) throw new HttpError(400, 'BAD_REQUEST', 'provider must be "gemini", "claude" or "auto".');
+  const requested = isMode(body.provider) ? body.provider : null;
   if (text.length > MAX_MESSAGE_LENGTH) throw new HttpError(400, 'BAD_REQUEST', `Keep a message under ${MAX_MESSAGE_LENGTH} characters.`);
 
-  // Replay: the same request id never makes a second Gemini call.
+  // Replay: the same request id never makes a second provider call.
   const prior = await db.from('planning_messages').select('id, conversation_id, seq').eq('request_id', requestId).maybeSingle();
   if (prior.error) throw new Error(`Could not check the request: ${prior.error.message}`);
   if (prior.data) {
@@ -129,38 +210,38 @@ async function message(db: SupabaseClient, body: Record<string, unknown>) {
   }
 
   const vocab = await vocabulary(db, plan);
-  if (Deno.env.get('GEMINI_ALLOW_REAL_DATA') !== 'true' && vocab.clients.some((c) => !/^ZZ/i.test(c))) {
-    throw new HttpError(409, 'REAL_DATA_BLOCKED', 'The planning assistant is switched on for test plans (ZZ clients only) until sending client and area names to Gemini has been approved.');
+  const mode = providerMode(requested);
+  const primary: ProviderName = mode === 'claude' ? 'claude' : 'gemini';
+  if (!allowedFor(primary, vocab)) {
+    throw new HttpError(409, 'REAL_DATA_BLOCKED', `The planning assistant is switched on for test plans (ZZ clients only) until sending client and area names to ${PROVIDER_LABEL[primary]} has been approved.`);
   }
+  // Keys and models are checked before anything is sent; in "auto" both providers must be set up.
+  const providers: { gemini?: PlanningProvider; claude?: PlanningProvider } = {};
+  if (mode !== 'claude') providers.gemini = gemini(mode === 'auto' ? 30_000 : 45_000);
+  let noFallbackNote: string | undefined;
+  if (mode !== 'gemini') {
+    const c = claude();
+    if (mode === 'claude' || allowedFor('claude', vocab)) providers.claude = c;
+    else noFallbackNote = 'Claude is not used as the fallback for real client names until that has been approved';
+  }
+
   const lastIntent = [...history].reverse().find((m) => m.role === 'assistant' && m.intent)?.intent;
   const current = lastIntent ? readIntent(lastIntent) : DEFAULT_INTENT;
   const clean = scrub(text);
-  const request = buildPlanningRequest({ vocab, current, history: history.map((m) => ({ role: m.role, text: m.text })), message: clean });
+  const prompt = buildPlanningPrompt({ vocab, current, history: history.map((m) => ({ role: m.role, text: m.text })), message: clean });
 
-  const { apiKey, models } = config();
-  let answer: unknown;
-  let model = models[0];
-  let trail: AttemptLog[] = [];
+  let run: PlanningRun;
   try {
-    const res = await callGeminiChain({ apiKey, models, body: request, timeoutMs: 25_000, maxCalls: 4, budgetMs: 45_000 });
-    trail = res.trail;
-    model = res.model;
-    const out = geminiAnswerText(res.body);
-    if (!out) throw new GeminiError('GEMINI_EMPTY', 'Gemini returned no answer.', 200, trail.length, trail);
-    try {
-      answer = JSON.parse(out);
-    } catch {
-      throw new GeminiError('GEMINI_BAD_RESPONSE', 'Gemini’s answer was not valid JSON.', 200, trail.length, trail);
-    }
+    run = await runPlanningProviders(mode, providers, prompt, noFallbackNote);
   } catch (err) {
-    const e = err instanceof GeminiError ? err : new GeminiError('GEMINI_UNKNOWN', 'Gemini call failed.', null, trail.length, trail);
-    logTrail('failed', e.trail);
-    const busy = e.code === 'GEMINI_BUSY';
-    throw new HttpError(busy ? 503 : 502, e.code, busy ? e.message : `${e.message} Nothing was changed - your message is kept, try again.`, busy);
+    const e = err instanceof ProviderError ? err : new ProviderError(primary, 'permanent', 'PLANNING_AI_UNKNOWN', 'The AI provider call failed.');
+    logTrail('failed', e.provider, e.trail);
+    throw providerFailure(e);
   }
-  logTrail('answered', trail);
+  logTrail('answered', run.provider, run.trail, run.fellBack);
 
-  const checked = validatePlanningAnswer(answer, vocab, current);
+  // The same check whichever provider answered.
+  const checked = validatePlanningAnswer(run.answer, vocab, current);
   let convId = conversationId;
   if (!convId) {
     const { data: userData } = await db.auth.getUser();
@@ -179,8 +260,8 @@ async function message(db: SupabaseClient, body: Record<string, unknown>) {
       intent_changes: checked.changes,
       clarification: checked.clarification,
       unknown_names: checked.unknownNames,
-      model,
-      attempts: trail.length,
+      model: run.model,
+      attempts: run.trail.length,
     },
   });
   if (rec.error) {
@@ -188,7 +269,7 @@ async function message(db: SupabaseClient, body: Record<string, unknown>) {
     throw new HttpError(409, 'STORE_FAILED', rec.error.message.slice(0, 300));
   }
   const r = rec.data as { manager_message_id: string; assistant_message_id: string; replayed: boolean };
-  return turnResult(db, convId, [r.manager_message_id, r.assistant_message_id], r.replayed ? 'replayed' : checked.clarification ? 'question' : 'instruction');
+  return turnResult(db, convId, [r.manager_message_id, r.assistant_message_id], r.replayed ? 'replayed' : checked.clarification ? 'question' : 'instruction', run);
 }
 
 Deno.serve(async (req: Request) => {

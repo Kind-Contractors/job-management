@@ -22,6 +22,10 @@ const denoNpmSpecifiers = {
     b.onResolve({ filter: /^npm:@supabase\/supabase-js@2(\/cors)?$/ }, (args) =>
       b.resolve(args.path.replace(/^npm:/, '').replace('@2', ''), { resolveDir: root, kind: args.kind }),
     );
+    // The planning assistant's Claude provider pins the SDK version; the same version is a devDependency here.
+    b.onResolve({ filter: /^npm:@anthropic-ai\/sdk@[\d.]+$/ }, (args) =>
+      b.resolve('@anthropic-ai/sdk', { resolveDir: root, kind: args.kind }),
+    );
   },
 };
 

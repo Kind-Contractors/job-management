@@ -83,7 +83,7 @@ export default function CrewsTab({ range, technicians }: CrewsTabProps) {
 
   if (vansQuery.isLoading || crewQuery.isLoading) return <div className="py-10 text-center text-[13px] text-neutral-500">Loading crews…</div>;
   if (vans.length === 0) {
-    return <div className="border border-neutral-300 bg-white py-10 text-center text-[13px] text-neutral-600">Add your vans in the Setup tab first.</div>;
+    return <div className="border border-neutral-300 bg-white py-10 text-center text-[13px] text-neutral-600">Add your vans in Planning settings first.</div>;
   }
 
   return (

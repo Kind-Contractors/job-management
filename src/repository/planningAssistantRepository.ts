@@ -1,6 +1,6 @@
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabaseClient';
-import { readIntent, type PlanningIntent } from '../../supabase/functions/_shared/planningIntent';
+import { providerOfModel, readIntent, type PlanningIntent } from '../../supabase/functions/_shared/planningIntent';
 import type { DraftGroup } from '../lib/planningClusters';
 import type { LeftOut } from '../lib/planningAssistant';
 
@@ -32,6 +32,8 @@ export interface PlanningMessage {
   proposalPlanRevision: number | null;
   appliedAt: string | null;
   appliedBy: string | null;
+  /** The AI model that answered (assistant messages; the provider follows from it - see providerLabel). */
+  model: string | null;
   createdAt: string;
 }
 
@@ -42,7 +44,7 @@ export interface PlanningConversation {
   createdAt: string;
 }
 
-const MESSAGE_SELECT = 'id, conversation_id, seq, role, text, intent, intent_changes, clarification, unknown_names, proposal, proposal_plan_revision, applied_at, applied_by, created_at';
+const MESSAGE_SELECT = 'id, conversation_id, seq, role, text, intent, intent_changes, clarification, unknown_names, model, proposal, proposal_plan_revision, applied_at, applied_by, created_at';
 
 export function mapPlanningMessage(r: Record<string, unknown>): PlanningMessage {
   return {
@@ -59,6 +61,7 @@ export function mapPlanningMessage(r: Record<string, unknown>): PlanningMessage 
     proposalPlanRevision: r.proposal_plan_revision == null ? null : Number(r.proposal_plan_revision),
     appliedAt: (r.applied_at as string | null) ?? null,
     appliedBy: (r.applied_by as string | null) ?? null,
+    model: typeof r.model === 'string' && r.model ? r.model : null,
     createdAt: r.created_at as string,
   };
 }
@@ -91,19 +94,75 @@ export class PlanningAssistantError extends Error {
   }
 }
 
+/** Which AI provider answered a turn (routing-ai-plan returns it with every turn). */
+export interface ProviderInfo {
+  name: 'gemini' | 'claude' | null;
+  model: string | null;
+  /** The configured mode; null for a replayed turn. */
+  mode: 'gemini' | 'claude' | 'auto' | null;
+  /** True when Automatic mode answered with Claude because Gemini was busy or unavailable. */
+  fellBack: boolean;
+  fallbackReason: string | null;
+}
+
 export interface TurnResult {
   outcome: 'instruction' | 'question' | 'replayed';
   conversationId: string;
   messageCount: number;
   messages: PlanningMessage[];
+  provider: ProviderInfo | null;
+}
+
+const PROVIDER_NAMES = { gemini: 'Gemini', claude: 'Claude' } as const;
+
+/** "Claude · claude-opus-5-5", from a stored model name (null when unknown). */
+export function providerLabel(model: string | null | undefined): string | null {
+  if (!model) return null;
+  const p = providerOfModel(model);
+  return p ? `${PROVIDER_NAMES[p]} · ${model}` : model;
+}
+
+export function readProviderInfo(raw: unknown): ProviderInfo | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const name = r.name === 'gemini' || r.name === 'claude' ? r.name : null;
+  const mode = r.mode === 'gemini' || r.mode === 'claude' || r.mode === 'auto' ? r.mode : null;
+  return {
+    name, mode,
+    model: typeof r.model === 'string' && r.model ? r.model : null,
+    fellBack: r.fellBack === true,
+    fallbackReason: typeof r.fallbackReason === 'string' && r.fallbackReason ? r.fallbackReason : null,
+  };
+}
+
+/** Codes for a provider that was busy/unavailable: the same request may be sent again. */
+const BUSY_CODES = new Set(['GEMINI_BUSY', 'CLAUDE_BUSY', 'PLANNING_AI_BUSY']);
+
+/**
+ * What a failed send means for the panel. The typed instruction is NEVER cleared on a failure (only a recorded turn
+ * clears it). A busy/retryable failure keeps the request id, so "Try again" re-sends the SAME request and can never
+ * record two turns; a conflict or a permanent failure drops it, so the next send is a fresh request.
+ */
+export function failureState(e: unknown): { message: string; retryable: boolean; conflict: boolean; keepRequestId: boolean } {
+  const err = e instanceof PlanningAssistantError ? e : null;
+  const conflict = err?.code === 'CONFLICT';
+  const retryable = !!err?.retryable || (!!err?.code && BUSY_CODES.has(err.code));
+  return {
+    message: e instanceof Error ? e.message : 'The assistant did not answer.',
+    retryable: retryable && !conflict,
+    conflict,
+    keepRequestId: !conflict && (retryable || !err),
+  };
 }
 
 /**
  * Sends one message. The same requestId may be sent again after a lost answer or a "busy" failure: it never makes a second
- * Gemini call for a turn already recorded, and nothing is stored for a failed one (the text stays on screen).
+ * provider call for a turn already recorded, and nothing is stored for a failed one (the text stays on screen).
  */
 export async function sendPlanningMessage(input: {
   planId: string; conversationId: string | null; expectedCount: number; requestId: string; message: string;
+  /** The AI provider the manager chose in the panel; the function uses exactly this one (Automatic = Gemini, then Claude). */
+  provider: 'gemini' | 'claude' | 'auto';
 }): Promise<TurnResult> {
   const { data, error } = await supabase.functions.invoke('routing-ai-plan', { body: { action: 'message', ...input } });
   if (error) {
@@ -119,6 +178,7 @@ export async function sendPlanningMessage(input: {
     conversationId: data.conversationId,
     messageCount: data.messageCount,
     messages: (data.messages ?? []).map((m: Record<string, unknown>) => mapPlanningMessage(m)),
+    provider: readProviderInfo(data.provider),
   };
 }
 

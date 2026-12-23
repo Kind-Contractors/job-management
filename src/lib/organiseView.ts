@@ -1,7 +1,7 @@
 import type { BuildingRow } from '../domain/types';
 import type { PlanningArea, RouteStop } from '../domain/routing';
 import type { Occurrence } from './occurrences';
-import { PROBLEM_LABEL, type RoutePlanningRow } from './routePlanningRows';
+import type { RoutePlanningRow } from './routePlanningRows';
 import { areaForPostcode } from './routingData';
 import { locationReason, locationStatus, validCoordinates, type LocationStatus } from './geocode';
 
@@ -30,7 +30,7 @@ export interface OrganiseVisit {
   area: PlanningArea | null;
 }
 
-export type NotGroupableKind = Exclude<LocationStatus['kind'], 'located'> | 'not_in_plan' | 'no_schedule' | 'booked';
+export type NotGroupableKind = Exclude<LocationStatus['kind'], 'located'> | 'not_in_plan';
 
 export interface NotGroupable {
   key: string;
@@ -47,9 +47,10 @@ export const NOT_GROUPABLE_HEADINGS: Record<NotGroupableKind, string> = {
   no_postcode: 'No postcode',
   postcode: 'Not looked up yet',
   not_in_plan: 'Not in the plan yet',
-  no_schedule: 'Cannot tell when it is due',
-  booked: 'Already booked',
 };
+
+/** The location kinds of NotGroupableKind - shown together as "Needs a location" (real visits of the month, just not mappable). */
+export const LOCATION_KINDS: ReadonlySet<NotGroupableKind> = new Set(['invalid_coordinates', 'not_found', 'several_postcodes', 'no_postcode', 'postcode']);
 
 export interface OrganiseFilters {
   clientId: string | null;
@@ -111,18 +112,12 @@ export function organiseVisits(
 
   for (const row of rows.filter((r) => matchesFilters(r, filters))) {
     const jobId = row.job.id;
-    if (row.problem) {
-      notGroupable.push({ key: `${jobId}|problem`, row, kind: 'no_schedule', reason: `${PROBLEM_LABEL[row.problem]} - it cannot be planned until that is fixed` });
-      continue;
-    }
-    const needed = row.occurrences.filter((o) => o.status === 'needed');
     const jobStops = (stopsByJob.get(jobId) ?? []).sort((a, b) => a.windowFrom.localeCompare(b.windowFrom) || a.id.localeCompare(b.id));
-    if (needed.length === 0 && jobStops.length === 0) {
-      const booked = row.occurrences.flatMap((o) => (o.visitDate ? [ddmm(o.visitDate)] : []));
-      const dates = booked.length ? ` (${booked.join(', ')})` : '';
-      notGroupable.push({ key: `${jobId}|booked`, row, kind: 'booked', reason: `Already booked${dates} - left as it is` });
-      continue;
-    }
+    // Only the month's workload is organised (monthPlanningSet): a job with no trusted occurrence this month (a schedule problem -
+    // listed under "Needs attention" instead) or with every visit already booked (counted in the readiness line) is not listed.
+    // A job that already has a stop in the plan is ALWAYS shown, whatever has changed since: its stops are never hidden here.
+    const needed = row.problem ? [] : row.occurrences.filter((o) => o.status === 'needed');
+    if (needed.length === 0 && jobStops.length === 0) continue;
     const loc = locationOf(row, buildings, notFound);
     if (!loc.ok) {
       if (loc.status.kind !== 'located') notGroupable.push({ key: `${jobId}|location`, row, kind: loc.status.kind, reason: locationReason(loc.status) });

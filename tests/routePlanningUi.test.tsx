@@ -73,7 +73,7 @@ test('Crews: without vans it points to Setup; with a van, a lead and second pick
     qc.setQueryData(routingKeys.vans, []);
     qc.setQueryData(routingKeys.crewDays(range.from, range.to), []);
   }, <CrewsTab range={range} technicians={technicians} />);
-  assert.match(noVans, /Add your vans in the Setup tab first/);
+  assert.match(noVans, /Add your vans in Planning settings first/);
 
   const van = { id: 'v1', name: 'Van 1', isActive: true, capabilityIds: [] } as unknown as Van;
   const crew: CrewDay = { id: 'c1', workDate: '2027-01-04', vanId: 'v1', leadTechnicianId: 't1', secondTechnicianId: null, startsAt: null, endsAt: null, notes: null };

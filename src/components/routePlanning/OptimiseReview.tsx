@@ -66,7 +66,7 @@ export function KeepModeSkipBlock({ jobName, stopIds, confirmed, onConfirm }: { 
       </div>
       <ul className="list-disc pl-5 text-neutral-700">{stopIds.map((id) => <li key={id}>{jobName(id)}</li>)}</ul>
       <div className="text-neutral-700">
-        Either discard this proposal, move or lighten {n === 1 ? 'that day' : 'those days'} on the Plan tab and optimise again - or confirm below to take {them} off {n === 1 ? 'its' : 'their'} crew-day.
+        Either discard this proposal, move or lighten {n === 1 ? 'that day' : 'those days'} on the plan board and optimise again - or confirm below to take {them} off {n === 1 ? 'its' : 'their'} crew-day.
       </div>
       <label className="mt-1 flex items-center gap-1.5 font-semibold text-ink">
         <input type="checkbox" checked={confirmed} onChange={(e) => onConfirm(e.target.checked)} data-testid="optimise-keep-skipped-confirm" />

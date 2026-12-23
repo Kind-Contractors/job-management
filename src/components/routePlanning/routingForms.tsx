@@ -346,7 +346,7 @@ export function JobRoutingForm({ draft, job, technicians, capabilities, settings
       <section className="mb-4" data-testid="routing-needs">
         <h3 className={heading}>Needs</h3>
         {activeCaps.length === 0 ? (
-          <div className="text-[11.5px] text-neutral-500">No equipment or tickets set up yet (Setup tab).</div>
+          <div className="text-[11.5px] text-neutral-500">No equipment or tickets set up yet (Planning settings).</div>
         ) : (
           <div className="flex flex-wrap gap-x-4 gap-y-1" aria-label="Needs" tabIndex={-1}>
             {activeCaps.map((c) => (

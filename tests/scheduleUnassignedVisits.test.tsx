@@ -101,7 +101,7 @@ test('DROP on Unassigned: a job is booked with no technician; the old "needs a t
   const branch = page.slice(page.indexOf('if (technicianId === UNASSIGNED_ROW_ID) {', page.indexOf('const handleDrop')));
   const unassignedBranch = branch.slice(0, branch.indexOf('\n    }\n'));
   assert.match(unassignedBranch, /bookMutation\.mutate\(\{ jobId: droppedJobId, technicianId: null, date: dateISO \}\)/);
-  assert.match(page, /technicianId: string \| null; date: string \}\) =>\n\s+createVisit\(jobId, technicianId, date\)/);
+  assert.match(page, /technicianId: string \| null; date: string \}\) => \{\n\s+await assertNoPlanBookingConflict\(jobId, date\);\n\s+return createVisit\(jobId, technicianId, date\);/); // (refused only if the job is waiting in the month's route plan)
 });
 
 test('DROP on Unassigned: a visit loses its technician only when it has one technician and no report', () => {

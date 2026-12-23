@@ -100,7 +100,7 @@ export default function RoutesView({ rows, range, monthLabel, technicians, onOpe
   const estimatesBy = run ? providerName(run) : googleShown ? 'Google' : null;
 
   if (!plan) {
-    return <div className="border border-neutral-300 bg-white p-4 text-[13px] text-neutral-700" data-testid="routes-no-plan">No route plan for {monthLabel} yet - start one on the Plan tab (or Organise &gt; Groups). Routes appear here once visits are placed on crews.</div>;
+    return <div className="border border-neutral-300 bg-white p-4 text-[13px] text-neutral-700" data-testid="routes-no-plan">No route plan for {monthLabel} yet - start one in step 1 or step 2 of the planning panel. Routes appear here once visits are placed on crews.</div>;
   }
 
   const banner = (() => {
@@ -108,7 +108,7 @@ export default function RoutesView({ rows, range, monthLabel, technicians, onOpe
       const stale = run.baseRevision !== plan.revision;
       return {
         tone: 'border-due bg-due/10 text-due-fg', testid: 'routes-banner-proposal',
-        text: `${providerName(run)} proposal from ${when(run.createdAt)} - NOT applied. Nothing changes until you apply it on the Plan tab.${stale ? ' The plan has changed since it was optimised, so this proposal can no longer be applied as it is.' : ''}`,
+        text: `${providerName(run)} proposal from ${when(run.createdAt)} - NOT applied. Nothing changes until you apply it in step 2.${stale ? ' The plan has changed since it was optimised, so this proposal can no longer be applied as it is.' : ''}`,
       };
     }
     if (revisionId) {
@@ -145,7 +145,7 @@ export default function RoutesView({ rows, range, monthLabel, technicians, onOpe
       <div className="border border-neutral-300 bg-white px-3 py-1.5 text-[11.5px] text-neutral-700" data-testid="routes-depot">
         {yard
           ? <>Every route starts and ends at the yard: <span className="font-semibold text-ink">{settings.data?.yardAddress ?? 'address not set'}</span>. Targets: first site by {firstTarget}, back around {backTarget} (Setup).</>
-          : <span className="text-missed-fg">No yard set - set it in Setup before optimising; routes cannot start or end anywhere yet.</span>}
+          : <span className="text-missed-fg">No yard set - set it in Planning settings before optimising; routes cannot start or end anywhere yet.</span>}
         <span className="block text-[10.5px] text-neutral-500" data-testid="routes-estimates-note">
           {estimatesBy
             ? <>Times and distances are {estimatesBy}&apos;s estimates, made when the plan was optimised from typical road speeds - not live traffic.</>
@@ -221,7 +221,7 @@ export default function RoutesView({ rows, range, monthLabel, technicians, onOpe
               </ol>
             </section>
           ))}
-          {dayCrews.length > 0 && <p className="text-[11px] text-neutral-500">Read-only. Move, reorder, lock, optimise, apply, approve and publish on the Plan tab.</p>}
+          {dayCrews.length > 0 && <p className="text-[11px] text-neutral-500">Read-only. Move, reorder, lock, optimise, apply, approve and publish in step 2.</p>}
         </div>
         <div className="sticky top-0 min-w-0 flex-1 border border-neutral-300 bg-white" data-testid="routes-map">
           {mapKind === 'google' && mapsKey && (
