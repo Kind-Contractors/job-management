@@ -38,6 +38,9 @@ afterEach(() => {
 });
 
 const noop = () => {};
+// The stylesheet checks below compare exact text (e.g. '@layer base {\n  body:has(...)'). A Windows checkout with Git's
+// core.autocrlf has \r\n line endings, so read it with line endings normalised: the content checked is exactly the same.
+const readGlobalCss = () => readFileSync('src/styles/global.css', 'utf8').replace(/\r\n/g, '\n');
 function renderApp(role: string, path: string): string {
   const auth: any = { status: 'authorized', role, session: { user: { id: 'u1', email: 'someone@kindcontractors.co.uk' } }, signOut: async () => {}, recheck: noop };
   const client = new QueryClient();
@@ -108,7 +111,7 @@ test('SIGNED OUT / NOT ALLOWED: no decorations before sign-in or for a role this
 test('DECORATIONS: hidden from screen readers, and never take a click', () => {
   at(IN_SEASON);
   assert.match(renderToStaticMarkup(<ChristmasDecorations role="manager" />), /^<div aria-hidden="true"/);
-  const css = readFileSync('src/styles/global.css', 'utf8');
+  const css = readGlobalCss();
   for (const rule of ['.kc-lights {', '.kc-sleigh-lane {']) {
     const body = css.slice(css.indexOf(rule), css.indexOf('}', css.indexOf(rule)));
     assert.match(body, /pointer-events: none/, `${rule} never takes a click`);
@@ -137,7 +140,7 @@ test('PHONES: the lights and sleigh show on every screen size for every role - b
   for (const role of ['manager', 'technician', 'waste_reporter'] as const) {
     assert.match(renderToStaticMarkup(<ChristmasDecorations role={role} />), new RegExp(`data-role="${role}"[^>]*>.*kc-lights.*christmas-sleigh`));
   }
-  const css = readFileSync('src/styles/global.css', 'utf8');
+  const css = readGlobalCss();
   // Nothing hides or shrinks them on a narrow screen any more (it used to, so technicians and waste reporters on phones saw none).
   assert.doesNotMatch(css, /@media \(max-width[^{]*\{\s*\.kc-festive/);
   assert.doesNotMatch(css, /\.kc-festive\[data-role='[a-z_]+'\]/);
